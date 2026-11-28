@@ -31,6 +31,8 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.error
+import urllib.request
 import webbrowser
 
 import serobeyinn_v3_releases as releases
@@ -215,6 +217,120 @@ def task_view(record):
         'kati': record.get('completion_contract') == 'strict',
         'ozet': ' '.join(str(record.get('text') or '').split())[:280],
     }
+
+
+# --- sero-mem köprüsü ---------------------------------------------------------
+# sero-mem ayrı bir yerel işçidir (varsayılan 127.0.0.1:37703). Adres ve port sabittir; tarayıcıdan ya da
+# istekten hiçbir URL alınmaz. Kapalıysa 2 sn içinde "kapalı" döner ve SeroBeyinn etkilenmez.
+SEROMEM_TIMEOUT = 2.0
+SEROMEM_DEFAULT_PORT = 37703
+SEROMEM_MAX_BYTES = 2 * 1024 * 1024
+SEROMEM_NOTE_DIR = 'knowledge/sero-mem'
+
+
+def _seromem_port():
+    try:
+        raw = json.loads((Path.home() / '.sero-mem' / 'settings.json').read_text(encoding='utf-8'))
+        value = int(str(raw.get('CLAUDE_MEM_WORKER_PORT', SEROMEM_DEFAULT_PORT)).strip())
+    except (OSError, ValueError, TypeError, AttributeError):
+        return SEROMEM_DEFAULT_PORT
+    return value if 0 < value < 65536 else SEROMEM_DEFAULT_PORT
+
+
+def _seromem(method, path, params=None, payload=None):
+    """One request to the local sero-mem worker; (True, data) or (False, short reason). Never raises."""
+    url = f'http://127.0.0.1:{_seromem_port()}{path}'
+    if params:
+        url += '?' + urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, '')})
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8') if payload is not None else None
+    request = urllib.request.Request(url, data=body, method=method,
+                                     headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a system proxy must never see this
+    try:
+        with opener.open(request, timeout=SEROMEM_TIMEOUT) as answer:
+            raw = answer.read(SEROMEM_MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        return False, f'sero-mem HTTP {exc.code} döndürdü'
+    except (OSError, ValueError, http.client.HTTPException):
+        return False, 'sero-mem kapalı ya da yanıt vermiyor'
+    if len(raw) > SEROMEM_MAX_BYTES:
+        return False, 'sero-mem yanıtı çok büyük'
+    try:
+        return True, json.loads(raw.decode('utf-8') or 'null')
+    except (UnicodeDecodeError, ValueError):
+        return False, 'sero-mem geçersiz yanıt verdi'
+
+
+def _int_param(query, name, default, low, high):
+    try:
+        value = int((query.get(name) or [default])[0])
+    except (TypeError, ValueError):
+        value = default
+    return max(low, min(high, value))
+
+
+def _seromem_list(path, query, extra=None):
+    params = {'limit': _int_param(query, 'limit', 50, 1, 200), 'offset': _int_param(query, 'offset', 0, 0, 100000),
+              'project': _line((query.get('project') or [''])[0], 120)}
+    params.update(extra or {})
+    ok, data = _seromem('GET', path, params)
+    return {'acik': True, 'veri': data} if ok else {'acik': False, 'mesaj': data}
+
+
+def seromem_status():
+    ok, health = _seromem('GET', '/api/health')
+    if not ok:
+        return {'acik': False, 'mesaj': health, 'port': _seromem_port()}
+    out = {'acik': True, 'port': _seromem_port(), 'saglik': health}
+    ok, stats = _seromem('GET', '/api/stats')
+    if ok:
+        out['istatistik'] = stats
+    ok, projects = _seromem('GET', '/api/projects')
+    if ok:
+        out['projeler'] = projects
+    return out
+
+
+def seromem_search(query):
+    text = _line((query.get('q') or [''])[0], 200)
+    if len(text) < 2:
+        raise WebError(400, 'En az 2 harf yaz')
+    ok, data = _seromem('GET', '/api/search', {'query': text, 'limit': _int_param(query, 'limit', 20, 1, 50), 'format': 'json'})
+    return {'acik': True, 'veri': data} if ok else {'acik': False, 'mesaj': data}
+
+
+def seromem_export(core, data):
+    """One sero-mem record as a new human note under knowledge/sero-mem/ (note-create never overwrites)."""
+    title = _line(data.get('baslik'), 160)
+    text = data.get('metin')
+    if not title or not isinstance(text, str) or not text.strip():
+        raise WebError(400, 'Başlık ve metin gerekli')
+    text = unicodedata.normalize('NFC', text.strip())[:20000]
+    if text.lstrip().startswith('---'):
+        raise WebError(400, 'Metin --- ile başlayamaz')
+    ident = _line(str(data.get('kimlik') or ''), 80)
+    kind = 'özet' if data.get('tur') == 'summary' else 'gözlem'
+    suffix = secrets.token_hex(3)
+    source = f'{SEROMEM_NOTE_DIR}/{_slug(title)}-{suffix}.md'
+    footer = f'\n\n---\n*Kaynak: sero-mem {kind}' + (f' #{ident}' if ident else '') + '*\n'
+    metadata = {'title': title, 'tags': ['sero-mem']}
+    project = _line(data.get('proje'), 80)
+    if project:
+        metadata['project'] = project
+    result = core.run_json('note-create', {'source': source, 'text': text + footer, 'metadata': metadata})
+    return {'durum': 'aktarildi', 'yol': source, 'sonuc': _text(result.get('status')) if isinstance(result, dict) else ''}
+
+
+def seromem_push(core, data):
+    """A visible vault note sent to sero-mem (POST /api/memory/save)."""
+    note = _note(core, data.get('yol'))  # same visibility gate as the graph panel
+    text = note['metin'][:20000]
+    title = _line(data.get('baslik'), 160) or Path(note['yol']).stem
+    project = _line(data.get('proje'), 120) or 'SeroBeyinn'
+    ok, answer = _seromem('POST', '/api/memory/save', payload={'text': text, 'title': title, 'project': project})
+    if not ok:
+        raise WebError(502, answer)
+    return {'durum': 'gonderildi', 'yol': note['yol'], 'yanit': answer if isinstance(answer, (dict, list, str, int)) else None}
 
 
 class Core:
@@ -724,6 +840,10 @@ class Handler(BaseHTTPRequestHandler):
             '/api/not': lambda: _note(core, query.get('yol', [''])[0]),
             '/api/gozden-gecir': core.review,
             '/api/guncelleme': core.update_status,
+            '/api/seromem/status': seromem_status,
+            '/api/seromem/observations': lambda: _seromem_list('/api/observations', query),
+            '/api/seromem/summaries': lambda: _seromem_list('/api/summaries', query),
+            '/api/seromem/search': lambda: seromem_search(query),
         }
         self._route(routes.get(url.path))
 
@@ -808,7 +928,9 @@ class Handler(BaseHTTPRequestHandler):
         routes = {'/api/gorev': core.create_task, '/api/gorev/durum': core.set_status,
                   '/api/esitle': lambda _: core.sync(), '/api/hafiza/sikistir': lambda _: core.compact(),
                   '/api/ayarlar': core.set_web_title, '/api/guncelleme/kontrol': core.update_check,
-                  '/api/guncelleme/uygula': core.update_apply}
+                  '/api/guncelleme/uygula': core.update_apply,
+                  '/api/seromem/export-to-vault': lambda d: seromem_export(core, d),
+                  '/api/seromem/push-to-mem': lambda d: seromem_push(core, d)}
         if path in routes and self.server.read_only:
             self._fail(403, 'Sunucu salt okunur modda; yazma kapalı')
             return
