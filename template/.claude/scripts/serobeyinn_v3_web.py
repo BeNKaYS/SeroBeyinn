@@ -301,6 +301,41 @@ def seromem_search(query):
     return {'acik': True, 'veri': data} if ok else {'acik': False, 'mesaj': data}
 
 
+LEDGER_LIMIT = 2000
+
+
+def _ledger_path(core):
+    return core.state / 'web' / 'seromem-aktarim.json'
+
+
+def _ledger_read(core):
+    try:
+        data = json.loads(_ledger_path(core).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+
+
+def _ledger_write(core, rows):
+    """The import/delete history lives in the private state folder, never in the vault."""
+    directory = core.state / 'web'
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, name = tempfile.mkstemp(prefix='aktarim-', suffix='.json', dir=directory)
+    try:
+        with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+            json.dump(rows[-LEDGER_LIMIT:], stream, ensure_ascii=False, indent=1)
+        os.replace(name, _ledger_path(core))
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
+def seromem_ledger(core):
+    return {'kayitlar': list(reversed(_ledger_read(core)))}
+
+
 def seromem_export(core, data):
     """One sero-mem record as a new human note under knowledge/sero-mem/ (note-create never overwrites)."""
     title = _line(data.get('baslik'), 160)
@@ -310,8 +345,12 @@ def seromem_export(core, data):
     text = unicodedata.normalize('NFC', text.strip())[:20000]
     if text.lstrip().startswith('---'):
         raise WebError(400, 'Metin --- ile başlayamaz')
-    ident = _line(str(data.get('kimlik') or ''), 80)
-    kind = 'özet' if data.get('tur') == 'summary' else 'gözlem'
+    kind_key = 'summary' if data.get('tur') == 'summary' else 'observation'
+    ident = _line(str(data.get('kimlik') if data.get('kimlik') is not None else ''), 80)
+    rows = _ledger_read(core)
+    if ident and any(r.get('durum') == 'aktarildi' and r.get('tur') == kind_key and r.get('kimlik') == ident for r in rows):
+        raise WebError(409, 'Bu kayıt zaten kasaya aktarılmış')
+    kind = 'özet' if kind_key == 'summary' else 'gözlem'
     suffix = secrets.token_hex(3)
     source = f'{SEROMEM_NOTE_DIR}/{_slug(title)}-{suffix}.md'
     footer = f'\n\n---\n*Kaynak: sero-mem {kind}' + (f' #{ident}' if ident else '') + '*\n'
@@ -320,7 +359,52 @@ def seromem_export(core, data):
     if project:
         metadata['project'] = project
     result = core.run_json('note-create', {'source': source, 'text': text + footer, 'metadata': metadata})
-    return {'durum': 'aktarildi', 'yol': source, 'sonuc': _text(result.get('status')) if isinstance(result, dict) else ''}
+    row = {'id': f'{time.strftime("%Y%m%d%H%M%S")}-{suffix}', 'kimlik': ident, 'tur': kind_key, 'baslik': title, 'proje': project,
+           'yol': source, 'tarih': time.strftime('%Y-%m-%d %H:%M:%S'), 'durum': 'aktarildi'}
+    rows.append(row)
+    _ledger_write(core, rows)
+    return {'durum': 'aktarildi', 'yol': source, 'kayit': row,
+            'sonuc': _text(result.get('status')) if isinstance(result, dict) else ''}
+
+
+def seromem_delete(core, data):
+    """Delete a note this bridge created. Only a ledger entry under knowledge/sero-mem/ qualifies; the bytes are
+    copied to the private state folder first, the file goes under the vault-wide note lock, and the index is refreshed."""
+    ident = data.get('id')
+    rows = _ledger_read(core)
+    row = next((r for r in rows if isinstance(ident, str) and r.get('id') == ident and r.get('durum') == 'aktarildi'), None)
+    if row is None:
+        raise WebError(404, 'Aktarım kaydı bulunamadı ya da zaten silinmiş')
+    source = row.get('yol')
+    if not isinstance(source, str) or not source.startswith(SEROMEM_NOTE_DIR + '/') or '..' in source.split('/'):
+        raise WebError(400, 'Yalnız knowledge/sero-mem/ altındaki aktarılmış notlar silinebilir')
+    target = core.vault / source
+    backup_name = None
+    import serobeyinn_v3_notes as notes
+    try:
+        with notes.vault_locked(core.vault):
+            if target.is_symlink() or target.resolve().parent != (core.vault / SEROMEM_NOTE_DIR).resolve():
+                raise WebError(400, 'Not yolu geçersiz')
+            if target.is_file():
+                directory = core.state / 'web' / 'silinen'
+                directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                backup = directory / (row['id'] + '-' + target.name)
+                backup.write_bytes(target.read_bytes())
+                backup_name = backup.name
+                target.unlink()
+    except OSError as exc:
+        raise WebError(500, 'Not silinemedi: ' + exc.__class__.__name__)
+    row['durum'] = 'silindi'
+    row['silme_tarihi'] = time.strftime('%Y-%m-%d %H:%M:%S')
+    if backup_name:
+        row['yedek'] = backup_name
+    _ledger_write(core, rows)
+    warning = ''
+    try:
+        core.sync()
+    except WebError as exc:
+        warning = 'Not silindi ama dizin yenilenemedi: ' + exc.message
+    return {'durum': 'silindi', 'kayit': row, 'uyari': warning}
 
 
 def seromem_push(core, data):
@@ -846,6 +930,7 @@ class Handler(BaseHTTPRequestHandler):
             '/api/seromem/observations': lambda: _seromem_list('/api/observations', query),
             '/api/seromem/summaries': lambda: _seromem_list('/api/summaries', query),
             '/api/seromem/search': lambda: seromem_search(query),
+            '/api/seromem/aktarimlar': lambda: seromem_ledger(core),
         }
         self._route(routes.get(url.path))
 
@@ -932,6 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/api/ayarlar': core.set_web_title, '/api/guncelleme/kontrol': core.update_check,
                   '/api/guncelleme/uygula': core.update_apply,
                   '/api/seromem/export-to-vault': lambda d: seromem_export(core, d),
+                  '/api/seromem/sil': lambda d: seromem_delete(core, d),
                   '/api/seromem/push-to-mem': lambda d: seromem_push(core, d)}
         if path in routes and self.server.read_only:
             self._fail(403, 'Sunucu salt okunur modda; yazma kapalı')
