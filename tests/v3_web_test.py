@@ -373,6 +373,14 @@ class WebGraphTest(WebFixture):
 
 
 class WebWriteTest(WebFixture):
+    def test_registered_project_is_suggested_and_written_as_scope_key(self):
+        from serobeyinn_v3_workspaces import create_workspace
+        create_workspace(self.vault, 'atlas', name='Atlas Project')
+        self.assertIn('atlas', self.core.tasks()['projeler'])
+        result = self.core.create_task({'baslik': 'Registered task', 'proje': 'Atlas Project', 'sorumlu': 'ben'})
+        self.assertEqual(result['gorev']['proje'], 'atlas')
+        self.assertEqual(result['gorev']['sorumlu'], 'ben')
+
     def test_web_task_display_name_does_not_become_project_identity(self):
         self.core.create_task({'baslik': 'identity test', 'proje': 'Same Name', 'sorumlu': 'user'})
         paths = list((self.vault / 'tasks').glob('identity-test-*.md'))
@@ -520,8 +528,11 @@ class WebReadOnlyTest(WebFixture):
 
 class WebAssetTest(unittest.TestCase):
     def test_page_script_and_style_load_nothing_from_the_network(self):
-        assets = ui.index_page('csrf', False) + ui.unlock_page(True) + ui.APP_JS + ui.APP_CSS
-        self.assertNotRegex(assets, r'(?i)https?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import|url\(')
+        pages = ui.index_page('csrf', False) + ui.unlock_page(True)
+        # Repository links and copyable git commands are text, not automatic loads.
+        self.assertNotRegex(pages, r'''(?i)\b(?:src|href|srcset|poster|data)\s*=\s*["']\s*(?:https?:)?//''')
+        self.assertNotRegex(ui.APP_JS, r'''(?i)\b(?:fetch|WebSocket|EventSource|Worker|importScripts)\s*\(\s*["']\s*(?:https?:)?//''')
+        self.assertNotRegex(ui.APP_CSS, r'(?i)https?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import|url\(')
         self.assertNotIn('innerHTML', ui.APP_JS)
         self.assertNotIn('insertAdjacentHTML', ui.APP_JS)
         self.assertNotRegex(ui.APP_JS, r'\beval\(|new Function|document\.write')

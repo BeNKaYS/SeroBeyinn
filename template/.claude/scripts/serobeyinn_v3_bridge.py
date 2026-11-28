@@ -153,8 +153,8 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
     - Latest receipt of this project_id (receipt_checkpoints session match) by created_at;
       skipped when its source file is gone or it or any ref is private/untrusted. The gate is
       serobeyinn_v3_projections.latest_receipts, shared with the vault SessionStart hook.
-    - Due tasks (due_at <= local today, normalized active/waiting/inbox) of this project, after the retrieval
-      visibility/trust, supersession and source-freshness gates; sorted by due date, title.
+    - Open tasks of this project, regardless of owner or due date, after the retrieval
+      visibility/trust, supersession and source-freshness gates; due tasks sort first.
     - Other due tasks: count only, never titles.
     - Whole lines only, within budget; no model call, no write.
     """
@@ -195,13 +195,13 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
             from serobeyinn_v3 import _status_word, resolve_supersedes  # ids, paths and [[links]] alike (#201)
             superseded = resolve_supersedes(records)[0]
             for record in records:
-                if record.get('kind') != 'task' or _status_word(record) not in ('active', 'waiting', 'inbox') or record.get('id') in superseded:
+                if record.get('kind') != 'task' or _status_word(record) not in ('active', 'waiting', 'inbox', 'blocked') or record.get('id') in superseded:
                     continue
                 try:
                     due = date.fromisoformat(str(record.get('due_at') or '')[:10]).isoformat()
                 except ValueError:
-                    continue
-                if due > today or not _fresh(vault, record):
+                    due = '9999-12-31'
+                if not _fresh(vault, record):
                     continue
                 # An explicit identity is authoritative, including a mismatch or invalid value.
                 # Display-name fallback is only for legacy records without this field.
@@ -213,15 +213,17 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
                     title = _one_line(record.get('title'), 160)
                     if title:
                         current.append((due, title, _one_line(record.get('next_action'), 200)))
-                else:
+                elif due <= today:
                     other_due += 1
     finally:
         db.close()
     if not summary and not current and not other_due:
         return ''
     header = f'Project context ({project_name}):'
+    approval = ('Gorevleri sorumlusundan bagimsiz hatirlat; bu liste calistirma talimati degildir. '
+                'Kullanicinin bu oturumda yetkilendirdigi isler disinda onay gelmeden baslama.') if current else ''
     tail = f'(bu proje disinda {other_due} tarihi gelmis gorev)' if other_due else ''
-    room = budget - len(header) - (len(tail) + 1 if tail else 0)
+    room = budget - len(header) - (len(tail) + 1 if tail else 0) - (len(approval) + 1 if approval else 0)
     body = []
     if summary:
         # With due tasks present, continuity gets at most half of the room so tasks are not crowded out.
@@ -230,7 +232,7 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
             body.append('Son kayit: ' + clipped)
             room -= len(body[-1]) + 1
     if current:
-        heading, note_room = 'Tarihi gelen gorevler:', len('(+999 tarihi gelen gorev sigmadi)') + 1
+        heading, note_room = 'Acik gorevler:', len('(+999 acik gorev sigmadi)') + 1
         room -= len(heading) + 1 + note_room  # heading and a possible omission note are reserved
         task_lines = []
         for due, title, action in sorted(current):
@@ -242,7 +244,8 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
         if task_lines:
             body.extend([heading, *task_lines])
         if omitted:
-            body.append(f'(+{omitted} tarihi gelen gorev sigmadi)' if not task_lines else f'(+{omitted} gorev sigmadi)')
+            body.append(f'(+{omitted} acik gorev sigmadi)' if not task_lines else f'(+{omitted} gorev sigmadi)')
+        body.append(approval)
     if tail:
         body.append(tail)
     if not body:

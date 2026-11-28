@@ -11,6 +11,32 @@ import unicodedata
 PROJECT_SCOPES_FILE = ".serobeyinn-projects.json"
 
 
+def canonical_task_project(vault_root, value):
+    """Store a Workspace scope key, never a machine-specific folder path.
+
+    Legacy unregistered names remain valid. A registered ID wins over display
+    names; ambiguous display names require an explicit ID. Existing sources are
+    not rewritten by sync: callers must migrate them through task-update.
+    """
+    if not isinstance(value, str):
+        raise ValueError('task project must be a string')
+    value = unicodedata.normalize('NFC', value).strip()
+    if not value:
+        return ''
+    if '/' in value or '\\' in value or re.match(r'^[A-Za-z]:', value):
+        raise ValueError('task project must be a project name or Workspace ID, not a folder path')
+    from serobeyinn_v3_workspaces import read_workspaces
+    workspaces = read_workspaces(vault_root)
+    if value in workspaces:
+        return value
+    key = _scope_key(value)
+    matches = {wid for wid, workspace in workspaces.items()
+               if key in (_scope_key(wid), _scope_key(workspace.get('name', wid)))}
+    if len(matches) > 1:
+        raise ValueError('ambiguous task project name; use the Workspace ID')
+    return next(iter(matches)) if matches else value
+
+
 def _scope_path(value):
     if not isinstance(value, str):
         raise ValueError("project scope folder must be a string")

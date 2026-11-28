@@ -1176,7 +1176,7 @@ def parser(note_namespace=None, is_json=False):
     settings.add_argument("--include-component", action="append", default=[], metavar="COMPONENT",
                           help="Re-enable a previously excluded component (repeatable)")
     settings.add_argument("--project-context", choices=("on", "off"),
-                          help="Inject scoped project receipt and due tasks at SessionStart")
+                          help="Inject scoped project receipt and open tasks at SessionStart; never authorize execution")
     settings.add_argument("--word-cap-warning", choices=("on", "off"),
                           help="Opt-in PostToolUse split signal for a long note (Claude and Codex only)")
     settings.add_argument("--max-words", type=int, help="Word cap for --word-cap-warning (10..100000, default 500)")

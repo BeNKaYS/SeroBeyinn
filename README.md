@@ -32,7 +32,7 @@ flowchart TB
 
 Asıl kaynak dosyaların. SeroBeyinn bunların yerel indeksini tutar ve seçilen bağlamı kullandığın AI istemcisine verir. Sohbet geçmişinin tamamını kendiliğinden bilgiye dönüştürmez; kalıcı olmasını istediğin şeyi nota yazdırırsın.
 
-> **V3.15.0'da yeni:** Yerel web arayüzüne iki yarımküreli **Beyin Haritası (`#graf`)**, güvenli **Markdown okuyucu**, **İşlem Kayıtları (Receipts)** zaman çizelgesi, **Hafıza** dosya okuyucusu, kapsamlı **Yardım (`#yardim`)** ve arayüz içi **Güncelleme (`#guncelleme`)** paneli eklendi; sohbet selamlamalarında (`merhaba / selam / nasılsın`) projedeki açık `@ajan` görevlerini hatırlatma desteği geldi. Önceki sürümler: [3.14.1](docs/v3/releases/3.14.1.md) · [3.14.0](docs/v3/releases/3.14.0.md).
+> **[V3.15.2'de yeni](docs/v3/releases/3.15.2.md):** Görevlerin proje alanı kayıtlı Workspace anahtarına çevrilir; klasör yolu kabul edilmez. Açık görevler `ben`/`ajan` ayrımı olmadan hatırlatılır; işe başlamak için onayın beklenir. Global köprü hatırlatması ayrıca `preferences --project-context on` ile açılır.
 
 <a id="kurulum"></a>
 ## Üç adımda kurulum

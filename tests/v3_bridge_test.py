@@ -814,7 +814,7 @@ class BridgeTest(unittest.TestCase):
             self.assertIn('Receipt session=', text)
             self.assertIn('- INSTALLED_ACTIVE', text)
             self.assertIn('- INSTALLED_WAITING', text)
-            self.assertNotIn('INSTALLED_BLOCKED', text)
+            self.assertIn('- INSTALLED_BLOCKED', text)
         self.assertFalse((self.home / '.codex/hooks.json').exists())
         self.assertFalse((self.home / '.claude/settings.json').exists())
 
@@ -843,7 +843,8 @@ class BridgeTest(unittest.TestCase):
         text = result['hookSpecificOutput']['additionalContext']
         self.assertIn('Project context (' + self.project.name + '):', text)
         self.assertIn('Son kayit: Sprint 12 completed with zero bugs.', text)
-        self.assertIn('Tarihi gelen gorevler:', text)
+        self.assertIn('Acik gorevler:', text)
+        self.assertIn('onay gelmeden baslama', text)
         self.assertIn('- Deploy v2: Run ansible', text)
 
     def test_explicit_task_project_id_never_falls_back_to_same_display_name(self):
@@ -860,7 +861,7 @@ class BridgeTest(unittest.TestCase):
         self.assertNotIn('foreign-canary', text)
         self.assertNotIn('foreign-next', text)
 
-    def test_project_context_status_words_match_vault_due_tasks(self):
+    def test_project_context_includes_blocked_tasks_beyond_vault_due_tasks(self):
         from serobeyinn_v3 import is_due_task
         cases = [('active', True), ('waiting', True), ('inbox', True),
                  ('Active', True), ('WAITING - tedarikci', True), ('  inbox  ', True),
@@ -884,7 +885,7 @@ class BridgeTest(unittest.TestCase):
             name = 'STATUS_CANARY_%02d' % i
             with self.subTest(status=status):
                 self.assertEqual(is_due_task(records[name], today='2026-09-02'), expected)
-                self.assertEqual(name in text, expected)
+                self.assertEqual(name in text, expected or status == 'blocked')
         self.assertEqual(snapshot(self.root), before, 'project context remains read-only')
         self.assertEqual({p: p.stat().st_mtime_ns for p in mtimes}, mtimes)
         self.assertLessEqual(len(text), 1200)
@@ -912,7 +913,11 @@ class BridgeTest(unittest.TestCase):
                                       today_iso='2026-09-02')
         self.assertIn('- VISIBLE_LOCAL', text)
         self.assertIn('(bu proje disinda 3 tarihi gelmis gorev)', text)
-        self.assertNotIn('CANARY', text)
+        self.assertIn('- FUTURE_CANARY', text)
+        self.assertIn('- INVALID_DATE_CANARY', text)
+        for hidden in ('PRIVATE_CANARY', 'UNTRUSTED_CANARY', 'STALE_CANARY', 'OLD_CANARY',
+                       'OTHER_CANARY', 'OTHER_ACTION_CANARY', 'INVALID_ID_CANARY', 'LEGACY_OTHER_CANARY'):
+            self.assertNotIn(hidden, text)
 
     def test_task_create_does_not_invent_canonical_identity_from_display_name(self):
         engine = SyncEngine(self.vault, self.state)

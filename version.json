@@ -1,5 +1,5 @@
 {
-  "surum": "3.15.1",
-  "tarih": "2026-11-26",
-  "not": "Graf (#graf) modül eşleşmesi düzeltildi (850-Companion -> Hafıza) ve boş kalan Kayıtlar filtresi Görevler (tasks) olarak güncellendi."
+  "surum": "3.15.2",
+  "tarih": "2026-11-29",
+  "not": "Görevlerde proje adları Workspace anahtarına çevrilir; klasör yolu reddedilir. Açık görevler sorumludan ve tarihten bağımsız hatırlatılır, işe başlamak için kullanıcı onayı beklenir."
 }

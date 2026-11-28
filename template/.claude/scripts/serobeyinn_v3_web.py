@@ -532,6 +532,7 @@ class Core:
         return eligible[0] if eligible and record['id'] not in store._superseded_ids() else None
 
     def tasks(self):
+        from serobeyinn_v3_workspaces import list_workspaces
         store = self.store()
         records = store._records()
         superseded = store._superseded_ids(records)
@@ -541,7 +542,8 @@ class Core:
         eligible.sort(key=lambda r: (order.get(r.get('status'), len(order)), str(r.get('due_at') or '9999'),
                                      _title(r).casefold()))
         return {'gorevler': [task_view(r) for r in eligible[:MAX_TASKS]], 'toplam': len(eligible),
-                'kisaltildi': len(eligible) > MAX_TASKS, 'eski': stale, 'durumlar': list(self.statuses)}
+                'kisaltildi': len(eligible) > MAX_TASKS, 'eski': stale, 'durumlar': list(self.statuses),
+                'projeler': [workspace['id'] for workspace in list_workspaces(self.vault)]}
 
     def search(self, query):
         query = _line(query, 200)

@@ -1386,6 +1386,9 @@ class SyncEngine:
         allowed = {'title', 'status', 'project', 'visibility', 'facts', 'next_action', 'owner', 'priority', 'due_at', 'updated_at', 'supersedes', 'completion_contract', 'completion_criterion', 'evidence_refs'}
         if not isinstance(changes, dict) or set(changes) - allowed:
             raise ValueError('unsupported task metadata changes')
+        if 'project' in changes:
+            from serobeyinn_v3_projects import canonical_task_project
+            changes = dict(changes, project=canonical_task_project(self.root, changes['project']))
         if 'status' in changes and changes['status'] not in TASK_STATUSES:
             raise ValueError('valid explicit task status required')
         _check_task_dates(changes)
@@ -1591,6 +1594,9 @@ class SyncEngine:
             raise ValueError('unsupported task metadata')
         metadata = dict(metadata)
         now_date = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+        if 'project' in metadata:
+            from serobeyinn_v3_projects import canonical_task_project
+            metadata['project'] = canonical_task_project(self.root, metadata['project'])
         if 'updated_at' not in metadata:
             metadata['updated_at'] = now_date
         if 'created_at' not in metadata:

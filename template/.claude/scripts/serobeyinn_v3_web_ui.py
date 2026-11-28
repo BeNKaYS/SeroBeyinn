@@ -960,7 +960,8 @@ APP_JS = r"""
     bosalt(sFiltre).append(el('option', { value: '', text: 'Tüm sorumlular' }));
     sorumlular.forEach(function (s) { sFiltre.append(el('option', { value: s, text: '@' + s, selected: s === sOnceki })); });
     const liste = bosalt($('proje-onerileri'));
-    projeler.forEach(function (p) { liste.append(el('option', { value: p })); });
+    const projeOnerileri = Array.from(new Set((gorevVerisi.projeler || []).concat(projeler))).sort();
+    projeOnerileri.forEach(function (p) { liste.append(el('option', { value: p })); });
     const yeniDurum = $('yeni-durum');
     if (!yeniDurum.options.length) {
       gorevVerisi.durumlar.forEach(function (d) { yeniDurum.append(el('option', { value: d, text: DURUM[d] || d, selected: d === 'inbox' })); });
@@ -2611,7 +2612,7 @@ _INDEX = """<!DOCTYPE html>
       <form id="yeni-gorev" class="form" autocomplete="off">
         <label>Başlık<input name="baslik" required maxlength="160" placeholder="Ne yapılacak?"></label>
         <label>Sorumlu<input name="sorumlu" required maxlength="80" value="ben" placeholder="ör. ben"></label>
-        <label>Proje<input name="proje" maxlength="80" list="proje-onerileri" placeholder="isteğe bağlı"></label>
+        <label>Proje<input name="proje" maxlength="80" list="proje-onerileri" placeholder="Proje adı (klasör yolu değil)"></label>
         <label>Durum<select name="durum" id="yeni-durum"></select></label>
         <label class="genis">Açıklama<textarea name="aciklama" rows="2" maxlength="4000" placeholder="Kısa detay veya not…"></textarea></label>
         <div><button type="submit">Görev oluştur</button></div>
@@ -2894,7 +2895,7 @@ _INDEX = """<!DOCTYPE html>
         <tbody>
           <tr>
             <td><code>merhaba</code> · <code>selam</code> · <code>nasılsın</code></td>
-            <td>Açık projede sorumlusu <code>@ajan</code> olan görevleri kontrol eder; "Bu projede şu görevim vardı, devam edeyim mi?" diye sorar (onaysız başlamaz).</td>
+            <td>Açık projedeki görevleri sorumlusundan bağımsız hatırlatır; devam etmek için onayını bekler.</td>
             <td><code>tasks/*.md</code></td>
           </tr>
           <tr>
@@ -3010,7 +3011,7 @@ _INDEX = """<!DOCTYPE html>
           <h3>Ajan Görev Akışı (@ajan)</h3>
           <ul>
             <li>Kendi yapacağın işlere <code>ben</code>, AI'a vereceğin işlere <code>ajan</code> (veya <code>claude</code>, <code>codex</code>, <code>antigravity</code>) yaz.</li>
-            <li>Proje adını klasör adıyla aynı tut (ör. <code>SeroBeyinn</code>); yeni sohbette <code>merhaba</code> dediğinde ajan önce o projedeki görevini hatırlatır.</li>
+            <li>Proje alanında kayıtlı çalışma alanı kimliğini kullan (ör. <code>SeroBeyinn</code>); klasör yolu yazma. Görevler sorumlusu kim olursa olsun hatırlatılır; onayın olmadan başlanmaz.</li>
             <li>Yeni görev veya not ekledikten sonra dışarıdan dosya değiştirdiysen mutlaka <strong>Eşitle</strong>'ye bas.</li>
           </ul>
         </div>

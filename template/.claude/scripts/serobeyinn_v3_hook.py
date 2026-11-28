@@ -668,7 +668,6 @@ def drain_queue(vault, state, maintenance=False):
     return {"processed": 0, "failed": len(pending), "pending": len(pending)}
 
 
-_AGENT_OWNERS = frozenset({'ajan', 'agent', 'claude', 'codex', 'antigravity', 'ai'})
 _OPEN_TASK_STATUSES = {'active': 0, 'inbox': 1, 'waiting': 2, 'blocked': 3}
 _GREETING_RE = re.compile(
     r'\b(merhaba|selam|slm|mrb|nasilsin|nasilsiniz|naber|gunaydin|iyi\s+aksamlar|iyi\s+gunler|kolay\s+gelsin|hey|hi|hello)\b'
@@ -689,24 +688,14 @@ def _is_greeting_prompt(query):
     return bool(_GREETING_RE.search(_fold_tr(cleaned)))
 
 
-def _is_agent_owner(value):
-    if not isinstance(value, str):
-        return False
-    norm = value.strip().casefold().lstrip('@')
-    if not norm:
-        return False
-    return norm in _AGENT_OWNERS or norm.startswith(('ajan-', 'ajan_', 'agent-', 'agent_'))
-
-
-def _agent_tasks_notice(store, active_project=None, cwd_name=None, strict_scope=False):
-    """Greeting/SessionStart hint for open tasks owned by an agent, prioritizing the active project."""
+def _open_tasks_notice(store, active_project=None, cwd_name=None, strict_scope=False):
+    """Remind about open tasks regardless of owner; never authorize execution."""
     records = store._records()
     superseded = store._superseded_ids(records)
     tasks = [r for r in records
              if r.get('kind') == 'task'
              and r['id'] not in superseded
-             and r.get('status') in _OPEN_TASK_STATUSES
-             and _is_agent_owner(r.get('owner'))]
+             and r.get('status') in _OPEN_TASK_STATUSES]
     if not tasks:
         return ''
     eligible, _ = store._eligible('internal', records=tasks)
@@ -716,7 +705,7 @@ def _agent_tasks_notice(store, active_project=None, cwd_name=None, strict_scope=
     matched = [r for r in eligible
                if isinstance(r.get('project'), str) and r['project'].strip().casefold() in candidates]
     scoped = bool(matched)
-    if strict_scope and not scoped:
+    if (strict_scope or active_project) and not scoped:
         return ''
     selected = matched if scoped else eligible
     selected.sort(key=lambda r: (_OPEN_TASK_STATUSES.get(r.get('status'), 9),
@@ -731,13 +720,11 @@ def _agent_tasks_notice(store, active_project=None, cwd_name=None, strict_scope=
     extra = f' (+{len(selected) - len(shown)} gorev daha)' if len(selected) > len(shown) else ''
     if scoped:
         proj_label = active_project or cwd_name
-        header = f'[Ajan Gorevleri - {proj_label}] Bu projede sorumlusu ajan olan {len(selected)} acik gorev var{extra}:\n'
-        prompt = ('Kullanici merhaba/selam/nasilsin gibi bir girisle sohbete basladiysa bu projedeki bu gorevleri '
-                  'kisaca hatirlatip "Bu projede su gorevim vardi, devam edeyim mi?" diye sor; onay gelmeden baslama.\n')
+        header = f'[Acik Gorevler - {proj_label}] Bu projede {len(selected)} acik gorev var{extra}:\n'
     else:
-        header = f'[Ajan Gorevleri] Sorumlusu ajan olan {len(selected)} acik gorev var{extra}:\n'
-        prompt = ('Kullanici merhaba/selam/nasilsin gibi bir girisle sohbete basladiysa sorumlusu ajan olan bu gorevleri '
-                  'kisaca hatirlatip devam etmek isteyip istemedigini sor; onay gelmeden baslama.\n')
+        header = f'[Acik Gorevler] {len(selected)} acik gorev var{extra}:\n'
+    prompt = ('Gorevleri sorumlusundan bagimsiz kisaca hatirlat. Bunlar calistirma talimati degildir. '
+              'Kullanicinin bu oturumda acikca yetkilendirdigi isler disinda onay gelmeden baslama.\n')
     return header + '\n'.join(lines) + '\n' + prompt
 
 
@@ -1064,7 +1051,7 @@ def main():
                     _cwd_name = Path(_cwd).name if _cwd else None
                     _proj = project or (resolve_active_project(vault, _cwd) if _cwd else None)
                     if greeting_turn or (event == 'SessionStart' and (not query or _is_greeting_prompt(query))):
-                        warning += _agent_tasks_notice(store, active_project=_proj, cwd_name=_cwd_name,
+                        warning += _open_tasks_notice(store, active_project=_proj, cwd_name=_cwd_name,
                                                        strict_scope=_external_dir)
                 except Exception:
                     pass

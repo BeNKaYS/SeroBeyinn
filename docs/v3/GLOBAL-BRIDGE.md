@@ -5,6 +5,25 @@ klasörlerindeki oturumları göremez. [Issue #41](https://github.com/BeNKaYS/Se
 bu sınırı ve eksik proje kökenini bildirdi. Paketle gelen bu sarmalayıcı açıkça
 seçilen proje klasörleri için bağlantı sağlar; varsayılan kurulum değişmez.
 
+## Görevlerin proje alanı ve onay
+
+Görevlerin `project` alanında klasör yolu yerine Workspace kapsam anahtarı
+kullanılır (örneğin `SeroBeyinn`). `task-create` ve `task-update`, kayıtlı görünen
+adı tek bir Workspace ile eşleşiyorsa bu anahtara çevirir; belirsiz adlarda açık
+kimlik ister ve klasör yollarını reddeder. Kayıtlı olmayan sade proje adları eski
+kullanımla uyumluluk için kabul edilir. Web formu kayıtlı kimlikleri de önerir.
+`sync`, eski görevleri kendiliğinden yeniden yazmaz; eski yollar `task-update`
+ile, mevcut revision kullanılarak açıkça düzeltilmelidir.
+
+`project_id` köprüde klasör kökenini ayıran ayrı bir alandır. Workspace adı veya
+kimliği bu alana kopyalanmaz; mevcut `project_id` eşleşme sınırı korunur.
+
+`preferences --project-context on` etkinse köprü, mevcut projenin açık görevlerini
+oturum başında hatırlatır. `ben` ve `ajan` arasında görünürlük farkı yoktur;
+tarihsiz, geleceğe tarihli ve engellenmiş görevler de görünür. Liste işe başlama
+izni değildir: kullanıcı o oturumda işi zaten yetkilendirmediyse onayı beklenir.
+Vault içindeki başlangıç/selamlama hatırlatması da sorumluya göre eleme yapmaz.
+
 ## Kurulum
 
 Bu dosyayı içeren V3 paketini kurduktan sonra köprüyü doğrudan `serobeyinn.py` üzerinden otomatik kurabilir veya konfigürasyonu inceleyebilirsiniz:
