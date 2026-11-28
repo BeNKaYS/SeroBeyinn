@@ -367,6 +367,37 @@ def seromem_export(core, data):
             'sonuc': _text(result.get('status')) if isinstance(result, dict) else ''}
 
 
+def _hide_key(data):
+    kind = 'summary' if data.get('tur') == 'summary' else 'observation'
+    ident = _line(str(data.get('kimlik') if data.get('kimlik') is not None else ''), 80)
+    if not ident:
+        raise WebError(400, 'Kayıt kimliği gerekli')
+    return kind, ident
+
+
+def seromem_hide(core, data):
+    """Remember a sero-mem record the person does not want listed again (state folder only)."""
+    kind, ident = _hide_key(data)
+    rows = _ledger_read(core)
+    row = next((r for r in rows if r.get('durum') == 'gizli' and r.get('tur') == kind and r.get('kimlik') == ident), None)
+    if row is None:
+        row = {'id': f'{time.strftime("%Y%m%d%H%M%S")}-{secrets.token_hex(3)}', 'kimlik': ident, 'tur': kind,
+               'baslik': _line(data.get('baslik'), 160), 'proje': _line(data.get('proje'), 80),
+               'tarih': time.strftime('%Y-%m-%d %H:%M:%S'), 'durum': 'gizli'}
+        rows.append(row)
+        _ledger_write(core, rows)
+    return {'durum': 'gizlendi', 'kayit': row}
+
+
+def seromem_unhide(core, data):
+    kind, ident = _hide_key(data)
+    rows = _ledger_read(core)
+    kept = [r for r in rows if not (r.get('durum') == 'gizli' and r.get('tur') == kind and r.get('kimlik') == ident)]
+    if len(kept) != len(rows):
+        _ledger_write(core, kept)
+    return {'durum': 'geri_getirildi'}
+
+
 def seromem_delete(core, data):
     """Delete a note this bridge created. Only a ledger entry under knowledge/sero-mem/ qualifies; the bytes are
     copied to the private state folder first, the file goes under the vault-wide note lock, and the index is refreshed."""
@@ -1018,6 +1049,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/api/guncelleme/uygula': core.update_apply,
                   '/api/seromem/export-to-vault': lambda d: seromem_export(core, d),
                   '/api/seromem/sil': lambda d: seromem_delete(core, d),
+                  '/api/seromem/gizle': lambda d: seromem_hide(core, d),
+                  '/api/seromem/gizle-geri': lambda d: seromem_unhide(core, d),
                   '/api/seromem/push-to-mem': lambda d: seromem_push(core, d)}
         if path in routes and self.server.read_only:
             self._fail(403, 'Sunucu salt okunur modda; yazma kapalı')

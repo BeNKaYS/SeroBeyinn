@@ -385,6 +385,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--limon); outline
 .sm-aktarilan-kutu .liste { max-height: 280px; overflow: auto; }
 .sm-aktarim { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sm-aktarim.silindi { opacity: .6; }
+.sm-kart.gizli { opacity: .65; border-style: dashed; }
 .sm-aktarim-ana { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .sm-yol { font-family: var(--mono); font-size: 11px; color: var(--soluk); overflow-wrap: anywhere; }
 .sm-secenek { display: inline-flex; align-items: center; gap: 6px; color: var(--soluk); font-size: 12px; font-family: var(--mono); cursor: pointer; }
@@ -2098,17 +2099,24 @@ APP_JS = r"""
   }
   let smAktarilan = [];
   function smAnahtar(tur, kimlik) { return tur + ':' + String(kimlik); }
+  const SM_ONCELIK = { aktarildi: 3, gizli: 2, silindi: 1 };
   function smGorulen() {
-    const kume = new Set();
-    smAktarilan.forEach(function (r) { if (r.kimlik !== '' && r.kimlik !== undefined) { kume.add(smAnahtar(r.tur, r.kimlik)); } });
-    return kume;
+    const harita = new Map();
+    smAktarilan.forEach(function (r) {
+      if (r.kimlik === '' || r.kimlik === undefined) { return; }
+      const anahtar = smAnahtar(r.tur, r.kimlik);
+      if ((SM_ONCELIK[r.durum] || 0) > (SM_ONCELIK[harita.get(anahtar)] || 0)) { harita.set(anahtar, r.durum); }
+    });
+    return harita;
   }
   function smAktarilanCiz() {
     const liste = bosalt($('sm-aktarilan'));
-    const aktif = smAktarilan.filter(function (r) { return r.durum === 'aktarildi'; }).length;
-    $('sm-aktarilan-sayac').textContent = aktif + ' aktif · ' + (smAktarilan.length - aktif) + ' silindi';
-    if (!smAktarilan.length) { liste.append(el('li', { class: 'bos', text: 'Henüz kasaya aktarılan kayıt yok.' })); return; }
-    smAktarilan.forEach(function (r) {
+    const kayitlar = smAktarilan.filter(function (r) { return r.durum !== 'gizli'; });
+    const gizli = smAktarilan.length - kayitlar.length;
+    const aktif = kayitlar.filter(function (r) { return r.durum === 'aktarildi'; }).length;
+    $('sm-aktarilan-sayac').textContent = aktif + ' aktif · ' + (kayitlar.length - aktif) + ' silindi' + (gizli ? ' · ' + gizli + ' gizli' : '');
+    if (!kayitlar.length) { liste.append(el('li', { class: 'bos', text: 'Henüz kasaya aktarılan kayıt yok.' })); return; }
+    kayitlar.forEach(function (r) {
       const silindi = r.durum !== 'aktarildi';
       const bilgi = el('div', { class: 'ust-bilgi' },
         el('span', { class: 'rozet ' + (silindi ? 'kotu' : 'iyi'), text: silindi ? 'silindi' : 'aktarıldı' }),
@@ -2142,29 +2150,42 @@ APP_JS = r"""
     } catch (error) { smAktarilan = []; }
     smAktarilanCiz();
   }
-  function smKart(k, tur, aktarildi) {
+  function smKart(k, tur, durum) {
     const baslik = String(k.title || k.request || k.subtitle || ('Kayıt #' + (k.id !== undefined ? k.id : ''))).slice(0, 160);
     const metin = smMetin(k);
     const proje = k.project ? String(k.project) : '';
     const zamanDeger = k.created_at || k.created_at_epoch || '';
+    const aktarildi = durum === 'aktarildi', gizli = durum === 'gizli';
     const alt = el('div', { class: 'ust-bilgi' });
     if (aktarildi) { alt.append(el('span', { class: 'rozet iyi', text: 'aktarıldı' })); }
+    if (gizli) { alt.append(el('span', { class: 'rozet uyari', text: 'gizli' })); }
     if (k.type) { alt.append(el('span', { class: 'rozet', text: String(k.type) })); }
     if (proje) { alt.append(el('span', { class: 'rozet', text: '#' + proje, title: proje })); }
     if (zamanDeger) { alt.append(el('span', { text: zaman(zamanDeger) })); }
     const aktar = el('button', { type: 'button', class: 'ikincil', text: aktarildi ? 'Aktarıldı' : 'Kasaya aktar' });
     aktar.disabled = SALT_OKUNUR || !metin || aktarildi;
-    const satir = el('li', { class: 'sm-kart' }, el('strong', { text: baslik }), alt,
+    const gizle = el('button', { type: 'button', class: 'ikincil', text: gizli ? 'Geri getir' : 'Gizle',
+      title: gizli ? 'Bu kaydı listelere geri getir' : 'Bu kaydı bir daha listeleme' });
+    gizle.disabled = SALT_OKUNUR || k.id === undefined;
+    const satir = el('li', { class: 'sm-kart' + (gizli ? ' gizli' : '') }, el('strong', { text: baslik }), alt,
       el('div', { class: 'ozet sm-metin', text: metin.slice(0, 600) + (metin.length > 600 ? '…' : '') }),
-      el('div', { class: 'gorev-alt' }, aktar));
+      el('div', { class: 'gorev-alt' }, aktar, gizle));
     aktar.addEventListener('click', async function () {
-      aktar.disabled = true;
+      aktar.disabled = gizle.disabled = true;
       try {
         const sonuc = await api('/api/seromem/export-to-vault', { tur: tur, kimlik: k.id, baslik: baslik, metin: metin, proje: proje });
         bildir('Kasaya yazıldı: ' + sonuc.yol);
         await smAktarilanYukle();
-        if ($('sm-aktarilan-goster').checked) { aktar.textContent = 'Aktarıldı'; } else { satir.remove(); }
-      } catch (error) { bildir('Aktarılamadı: ' + error.message, true); aktar.disabled = false; }
+        if ($('sm-aktarilan-goster').checked) { aktar.textContent = 'Aktarıldı'; gizle.disabled = false; } else { satir.remove(); }
+      } catch (error) { bildir('Aktarılamadı: ' + error.message, true); aktar.disabled = gizle.disabled = false; }
+    });
+    gizle.addEventListener('click', async function () {
+      aktar.disabled = gizle.disabled = true;
+      try {
+        await api(gizli ? '/api/seromem/gizle-geri' : '/api/seromem/gizle', { tur: tur, kimlik: k.id, baslik: baslik, proje: proje });
+        await smAktarilanYukle();
+        if (gizli || $('sm-aktarilan-goster').checked) { smListele(); } else { satir.remove(); }
+      } catch (error) { bildir('İşlem yapılamadı: ' + error.message, true); aktar.disabled = !metin; gizle.disabled = false; }
     });
     return satir;
   }
@@ -2251,12 +2272,13 @@ APP_JS = r"""
     }
     const gorulen = smGorulen();
     const hepsini = $('sm-aktarilan-goster').checked;
-    const aktarilmis = function (e) { return e.k.id !== undefined && gorulen.has(smAnahtar(e.tur, e.k.id)); };
+    const durumu = function (e) { return e.k.id === undefined ? undefined : gorulen.get(smAnahtar(e.tur, e.k.id)); };
+    const aktarilmis = function (e) { return durumu(e) !== undefined; };
     const gizlenen = hepsini ? 0 : etiketli.filter(aktarilmis).length;
     const gosterilecek = hepsini ? etiketli : etiketli.filter(function (e) { return !aktarilmis(e); });
-    $('sm-not').textContent = gosterilecek.length + ' kayıt' + (gizlenen ? ' · ' + gizlenen + ' aktarılmış gizlendi' : '');
-    if (!gosterilecek.length) { liste.append(el('li', { class: 'bos', text: gizlenen ? 'Bu listedeki her şey zaten kasaya aktarılmış.' : 'Kayıt yok.' })); return; }
-    gosterilecek.forEach(function (e) { liste.append(smKart(e.k, e.tur, aktarilmis(e))); });
+    $('sm-not').textContent = gosterilecek.length + ' kayıt' + (gizlenen ? ' · ' + gizlenen + ' aktarılmış/gizli kayıt listelenmedi' : '');
+    if (!gosterilecek.length) { liste.append(el('li', { class: 'bos', text: gizlenen ? 'Bu listedeki her şey zaten aktarılmış ya da gizlenmiş.' : 'Kayıt yok.' })); return; }
+    gosterilecek.forEach(function (e) { liste.append(smKart(e.k, e.tur, durumu(e))); });
   }
   async function smGonder(yol, dugme) {
     dugme.disabled = true;
@@ -2802,7 +2824,7 @@ _INDEX = """<!DOCTYPE html>
         <select id="sm-tur" aria-label="Kayıt türü"><option value="observations">Gözlemler</option><option value="summaries">Özetler</option></select>
         <select id="sm-proje" aria-label="Proje"><option value="">Tüm projeler</option></select>
         <input id="sm-ara" type="search" maxlength="200" placeholder="sero-mem'de ara (en az 2 harf)…" aria-label="sero-mem'de ara">
-        <label class="sm-secenek"><input id="sm-aktarilan-goster" type="checkbox"> Aktarılanları da göster</label>
+        <label class="sm-secenek"><input id="sm-aktarilan-goster" type="checkbox"> Aktarılan/gizlileri de göster</label>
         <span id="sm-not" class="aciklama"></span>
       </div>
       <ul id="sm-liste" class="liste"></ul>
