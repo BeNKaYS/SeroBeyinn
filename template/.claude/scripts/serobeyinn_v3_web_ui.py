@@ -379,6 +379,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--limon); outline
 .graf-lejant .graf-filtre { transition: all var(--gec); }
 #bildirim div { border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); animation: bildirimGir .22s cubic-bezier(.2, .7, .3, 1); }
 .gorev, .sutun, .liste li { min-width: 0; }
+.sm-kurulum { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px !important; border-style: dashed !important; }
+.sm-kurulum p { margin: 0; }
+.sm-kurulum { align-items: stretch !important; }
+.sm-komut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--zemin); border: 1px solid var(--cizgi); border-radius: 8px; padding: 8px 10px; }
+.sm-komut-etiket { flex: 0 0 110px; color: var(--soluk); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.sm-komut code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--mavi); overflow-wrap: anywhere; user-select: all; }
 .sm-kart { display: flex; flex-direction: column; gap: 8px; }
 .sm-kart .sm-metin { color: var(--soluk); font-size: 13px; line-height: 1.5; }
 .sm-kart .gorev-alt { margin-top: 0; }
@@ -1980,8 +1986,30 @@ APP_JS = r"""
     if (bu !== smSira) { return; }
     const ozet = bosalt($('sm-ozet'));
     if (!st.acik) {
-      durum.textContent = 'sero-mem kapalı'; durum.className = 'rozet uyari';
-      bosalt($('sm-liste')).append(el('li', { class: 'bos', text: (st.mesaj || 'sero-mem kapalı') + ' (port ' + st.port + '). Çalıştırınca Yenile\'ye bas.' }));
+      durum.textContent = st.kurulu ? 'sero-mem çalışmıyor' : 'sero-mem kurulu değil'; durum.className = 'rozet uyari';
+      const depo = st.depo || 'https://github.com/BeNKaYS/sero-mem';
+      const komut = function (etiket, metin) {
+        const dugme = el('button', { type: 'button', class: 'ikincil', text: 'Kopyala' });
+        dugme.addEventListener('click', function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(metin).then(function () { bildir('Kopyalandı'); }).catch(function () { bildir(metin); });
+          } else { bildir(metin); }
+        });
+        return el('div', { class: 'sm-komut' }, el('span', { class: 'sm-komut-etiket', text: etiket }), el('code', { text: metin }), dugme);
+      };
+      const baglar = el('div', { class: 'gorev-alt' },
+        el('a', { class: 'dugme-bag', href: depo + '#h%C4%B1zl%C4%B1-kurulum', target: '_blank', rel: 'noopener noreferrer', text: 'Hızlı Kurulum (GitHub)' }),
+        el('a', { class: 'dugme-bag', href: depo + '/blob/main/KURULUM.md', target: '_blank', rel: 'noopener noreferrer', text: 'Ayrıntılı kurulum' }));
+      const kart = st.kurulu
+        ? el('li', { class: 'sm-kurulum' }, el('strong', { text: 'sero-mem kurulu görünüyor ama çalışmıyor' }),
+            el('p', { class: 'aciklama', text: 'Worker ' + st.port + ' portunda yanıt vermiyor. Terminalde başlat, sonra Yenile\'ye bas.' }),
+            komut('Başlat', 'sero-mem web'), komut('Yeniden başlat', 'sero-mem restart'), komut('Durum', 'sero-mem status'), baglar)
+        : el('li', { class: 'sm-kurulum' }, el('strong', { text: 'sero-mem bu bilgisayarda kurulu değil' }),
+            el('p', { class: 'aciklama', text: 'Canlı Hafıza, ajanların otomatik topladığı gözlemleri gösterir. Terminalde aşağıdaki satırı çalıştır; kurulum yerel Ollama ya da API anahtarı seçtirir, eksik Node ve Bun\'ı kendisi kurar. Bitince Yenile\'ye bas.' }),
+            komut('macOS / Linux', 'git clone https://github.com/BeNKaYS/sero-mem.git && cd sero-mem && ./install.sh'),
+            komut('Windows', 'git clone https://github.com/BeNKaYS/sero-mem.git && cd sero-mem && install.bat'),
+            baglar);
+      bosalt($('sm-liste')).append(kart);
       $('sm-not').textContent = '';
       return;
     }

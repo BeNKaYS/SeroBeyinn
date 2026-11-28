@@ -226,6 +226,7 @@ SEROMEM_TIMEOUT = 2.0
 SEROMEM_DEFAULT_PORT = 37703
 SEROMEM_MAX_BYTES = 2 * 1024 * 1024
 SEROMEM_NOTE_DIR = 'knowledge/sero-mem'
+SEROMEM_REPO = 'https://github.com/BeNKaYS/sero-mem'
 
 
 def _seromem_port():
@@ -280,7 +281,8 @@ def _seromem_list(path, query, extra=None):
 def seromem_status():
     ok, health = _seromem('GET', '/api/health')
     if not ok:
-        return {'acik': False, 'mesaj': health, 'port': _seromem_port()}
+        return {'acik': False, 'mesaj': health, 'port': _seromem_port(),
+                'kurulu': (Path.home() / '.sero-mem').is_dir(), 'depo': SEROMEM_REPO}
     out = {'acik': True, 'port': _seromem_port(), 'saglik': health}
     ok, stats = _seromem('GET', '/api/stats')
     if ok:
