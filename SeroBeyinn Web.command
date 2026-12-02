@@ -4,7 +4,8 @@
 #   2) eski calisan sunucuyu kapatir (takildiysa zorla),
 #   3) sunucuyu sifirdan baslatir ve tarayicida acar.
 # Kurulu vault uzerinden calisir; token girmene gerek kalmaz.
-VAULT="/Users/benkays/Documents/SeroBeyinn"
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+VAULT="$HOME/.serobeyinn"
 REPO="/Users/benkays/Desktop/Dev_Folder/SeroBeyinn/template/.claude/scripts"
 PORT_ARALIGI="7373-7393"   # serobeyinn_v3_web.py PORTS ile ayni
 

@@ -143,7 +143,7 @@ Denetim salt okunurdur. Raporu verip kullanıcı hangi düzeltmeleri istediğini
 
 ## 1. Topla
 
-Vault kökünde çalış; macOS/Linux'ta `python3`, Windows'ta `py -3` kullan. Aşağıdaki komutlar model çağırmaz ve kullanıcı notlarına yazmaz (`recap` yalnız yerel indeksi tazeler):
+Vault kökünde çalış (çalışma dizininde yoksa varsayılan kasa yolu `~/.serobeyinn`); macOS/Linux'ta `python3`, Windows'ta `py -3` kullan. Aşağıdaki komutlar model çağırmaz ve kullanıcı notlarına yazmaz (`recap` yalnız yerel indeksi tazeler):
 
 - `python3 serobeyinn.py doctor`: `instruction_references` (AGENTS.md, CLAUDE.md, companion Kurallar.md ve skill dosyalarındaki kırık bağlantılar), `validity` (reddedilmiş iddiaya dayanan notlar) ve `review.due`.
 - `python3 serobeyinn.py triage`: `threads.stale_threads` ve `threads.undated_threads` (Threads'teki en yeni ISO tarihi eski ya da hiç tarihi olmayan açık konular), `tasks.stale_tasks` ve `tasks.undated_tasks`.

@@ -14,3 +14,8 @@ dist/
 
 # Geçici yerel ajan çalışma çıktıları
 /.agent-work/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+# SeroGIT: hariç tutulanlar
+/tests/v3_secret_filter_test.py

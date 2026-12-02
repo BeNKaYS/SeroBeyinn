@@ -5,7 +5,7 @@ description: Obsidian SeroBeyinn kasasında bilgi arar, not ve görevleri günce
 
 # SeroBeyinn
 
-Vault kökünü `serobeyinn.py` ve AGENTS.md ile belirle. Bu skill'in komutları o kökte çalışır. macOS/Linux'ta `python3`, Windows'ta `py -3` kullan; çalışan Python yolu biliniyorsa onu tercih et. Ayrı hesap veya hafıza servisi gerekmez.
+Vault kökünü önce çalışma dizinindeki `serobeyinn.py` ve AGENTS.md ile belirle; orada yoksa varsayılan kasa yolu `~/.serobeyinn` (`%USERPROFILE%\.serobeyinn`) klasörünü kullan (kurulu değilse yeni kurulumda da varsayılan hedef olarak `~/.serobeyinn` öner). Bu skill'in komutları o kökte çalışır. macOS/Linux'ta `python3`, Windows'ta `py -3` kullan; çalışan Python yolu biliniyorsa onu tercih et. Ayrı hesap veya hafıza servisi gerekmez.
 
 
 **Dış proje kurulum hedefi:** Cwd'nin vault olması dış bir projeyi buraya kurma izni değildir. Dış kodu klonlamadan, bağımlılık kurmadan veya build çalıştırmadan önce hedefin vault dışında olduğunu doğrula; kullanıcının açıkça belirttiği hedefi izle. Açık hedef vault içindeyse, işlemden önce bu çelişkiyi kullanıcıyla netleştir. Projenin notları ve kararları vault'ta, kodu ve bağımlılıkları ayrı çalışma dizininde tutulur. SeroBeyinn'in kendi yönetilen runtime/skill dosyaları dış proje değildir. Bu bir ajan davranış talimatıdır, teknik sandbox garantisi değildir. Mevcut iç içe repo bulgusunu otomatik silme veya taşıma; doctor'ın salt-okunur boundary bulgusunu bildir. SeroBeyinn indeksinden dışlamak Obsidian'ın aynı ağacı taramasını engellemez.

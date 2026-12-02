@@ -5,7 +5,7 @@ description: SeroBeyinn kasasının gerçekten çalışıp çalışmadığını 
 
 # SeroBeyinn doktoru
 
-Vault kökündeki `serobeyinn.py` ile çalış. macOS/Linux: `python3 serobeyinn.py doctor`; Windows: `py -3 serobeyinn.py doctor`. Eski Bash hook listelerini veya başka bir kullanıcının yollarını kopyalama.
+Vault kökündeki `serobeyinn.py` ile çalış (çalışma dizininde yoksa varsayılan kasa yolu `~/.serobeyinn`). macOS/Linux: `python3 serobeyinn.py doctor`; Windows: `py -3 serobeyinn.py doctor`. Eski Bash hook listelerini veya başka bir kullanıcının yollarını kopyalama.
 
 Çıktıdaki sürüm, bekleyen/başarısız işler, son sync, kaynak çakışmaları ve skill durumunu oku. Komut exit 0 olsa bile boş lifecycle geçmişini 'istemci bağlantısı doğrulandı' diye yorumlama. Hata loglarını veya özel notları sohbete dökmeden, arızayı ve en küçük düzeltmeyi açıkla.
 

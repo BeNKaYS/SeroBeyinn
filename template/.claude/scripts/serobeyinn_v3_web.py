@@ -14,6 +14,7 @@ companion-compact, sync) under the CLI's locks; this module never writes a vault
 The page is served from this package and fetches nothing from the network.
 """
 import argparse
+from datetime import datetime
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -23,8 +24,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
+import shutil
 import socket
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
@@ -450,6 +454,192 @@ def seromem_push(core, data):
     return {'durum': 'gonderildi', 'yol': note['yol'], 'yanit': answer if isinstance(answer, (dict, list, str, int)) else None}
 
 
+# --- NAS yedekleme (SSH + rsync --link-dest) ----------------------------------
+# Yalnız kullanıcı düğmeye bastığında NAS'a bağlanır; parola saklamaz, makine-yerel ayar
+# dosyasında (state/web/nas-backup.json, 0600) yalnız bağlantı bilgisi ve geçmiş özeti tutulur.
+NAS_DEFAULT_CONFIG = {
+    'host': '192.168.1.126',
+    'port': 9222,
+    'kullanici': 'benkays',
+    'hedef_yol': '/Volume1/SeroBeyinn',
+    'anahtar_yolu': '~/.ssh/serobeyinn_nas_ed25519',
+    'saklama': 30,
+}
+NAS_EXCLUDES = (
+    '.serobeyinn-note-write/',
+    '**/.serobeyinn-compact.lock',
+    '.DS_Store',
+    '.Trash/',
+    '.Spotlight-V100',
+)
+NAS_HOST_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$')
+NAS_USER_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+NAS_PATH_RE = re.compile(r'^/[A-Za-z0-9._/+ -]{1,240}$')
+NAS_KEY_RE = re.compile(r'^[A-Za-z0-9~._/\\:@ -]{1,240}$')
+NAS_SNAPSHOT_RE = re.compile(r'^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$')
+NAS_REMOTE_RSYNC_RE = re.compile(r'^/[A-Za-z0-9._/-]{1,120}$')
+NAS_HISTORY_LIMIT = 20
+
+
+def _nas_now_iso():
+    return datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def _nas_validate_config(raw, existing=None):
+    base = dict(NAS_DEFAULT_CONFIG)
+    if isinstance(existing, dict):
+        base.update({k: v for k, v in existing.items() if k in NAS_DEFAULT_CONFIG})
+    if isinstance(raw, dict):
+        for key in NAS_DEFAULT_CONFIG:
+            if key in raw and raw[key] is not None:
+                base[key] = raw[key]
+    host = str(base.get('host', '')).strip()
+    if not NAS_HOST_RE.match(host):
+        raise WebError(400, 'Geçersiz NAS adresi (yalnız IP veya alan adı girin)')
+    raw_port = base.get('port', 22)
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError):
+        raise WebError(400, 'Port 1 ile 65535 arasında bir sayı olmalı')
+    if not 1 <= port <= 65535:
+        raise WebError(400, 'Port 1 ile 65535 arasında olmalı')
+    user = str(base.get('kullanici', '')).strip()
+    if not NAS_USER_RE.match(user):
+        raise WebError(400, 'Geçersiz SSH kullanıcı adı')
+    target = str(base.get('hedef_yol', '')).strip().rstrip('/')
+    if not target or not NAS_PATH_RE.match(target) or '..' in Path(target).parts:
+        raise WebError(400, 'Geçersiz NAS hedef klasörü (ör. /Volume1/SeroBeyinn)')
+    key_path = str(base.get('anahtar_yolu', '')).strip()
+    if key_path:
+        if key_path.startswith('-') or not NAS_KEY_RE.match(key_path) or '..' in Path(key_path).parts:
+            raise WebError(400, 'Geçersiz SSH anahtar yolu')
+    raw_keep = base.get('saklama', 30)
+    try:
+        keep = int(raw_keep)
+    except (TypeError, ValueError):
+        raise WebError(400, 'Saklama adedi 0 ile 365 arasında bir sayı olmalı')
+    if not 0 <= keep <= 365:
+        raise WebError(400, 'Saklama adedi 0 ile 365 arasında olmalı (0 = sınırsız)')
+    return {
+        'host': host,
+        'port': port,
+        'kullanici': user,
+        'hedef_yol': target,
+        'anahtar_yolu': key_path,
+        'saklama': keep,
+    }
+
+
+def _nas_expand_key(key_path):
+    if not key_path:
+        return None
+    return str(Path(os.path.expanduser(key_path)))
+
+
+def _nas_find_local_rsync():
+    for candidate in ('/opt/homebrew/bin/rsync', '/usr/local/bin/rsync'):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which('rsync')
+
+
+def _nas_ssh_opts(cfg):
+    opts = [
+        '-p', str(cfg['port']),
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=10',
+        '-o', 'ServerAliveInterval=15',
+        '-o', 'ServerAliveCountMax=3',
+        '-o', 'StrictHostKeyChecking=accept-new',
+    ]
+    key = _nas_expand_key(cfg.get('anahtar_yolu', ''))
+    if key:
+        if not Path(key).is_file():
+            raise WebError(400, f"SSH anahtar dosyası bulunamadı: {cfg['anahtar_yolu']}")
+        opts.extend(['-i', key, '-o', 'IdentitiesOnly=yes'])
+    return opts
+
+
+def _nas_run_ssh(cfg, remote_script, timeout=30):
+    ssh_bin = shutil.which('ssh')
+    if not ssh_bin:
+        raise WebError(400, 'Bu makinede ssh komutu bulunamadı')
+    opts = _nas_ssh_opts(cfg)
+    cmd = [ssh_bin, *opts, f"{cfg['kullanici']}@{cfg['host']}", '--', remote_script]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise WebError(504, f"NAS bağlantısı zaman aşımına uğradı ({cfg['host']}:{cfg['port']})")
+    except OSError as exc:
+        raise WebError(500, 'SSH çalıştırılamadı: ' + str(exc)[:200])
+
+
+def _nas_parse_rsync_stats(output):
+    def _num(patterns):
+        for pat in patterns:
+            m = re.search(pat, output or '', re.IGNORECASE)
+            if m:
+                digits = re.sub(r'[^0-9]', '', m.group(1))
+                if digits:
+                    return int(digits)
+        return None
+
+    return {
+        'toplam_dosya': _num((r'Number of files:\s*([0-9,.\s]+)',)),
+        'aktarilan_dosya': _num((
+            r'Number of regular files transferred:\s*([0-9,.\s]+)',
+            r'Number of files transferred:\s*([0-9,.\s]+)',
+        )),
+        'toplam_bayt': _num((r'Total file size:\s*([0-9,.\s]+)',)),
+        'aktarilan_bayt': _num((r'Total transferred file size:\s*([0-9,.\s]+)',)),
+    }
+
+
+def _nas_parse_probe(stdout):
+    info = {'rsync': None, 'yazma': False, 'latest': None, 'snapshotlar': [], 'disk_toplam_kb': None, 'disk_bos_kb': None}
+    for raw in (stdout or '').splitlines():
+        line = raw.strip()
+        if line.startswith('RSYNC='):
+            val = line[6:].strip()
+            if NAS_REMOTE_RSYNC_RE.match(val):
+                info['rsync'] = val
+        elif line == 'WRITE=OK':
+            info['yazma'] = True
+        elif line.startswith('LATEST='):
+            val = line[7:].strip()
+            if NAS_SNAPSHOT_RE.match(val):
+                info['latest'] = val
+        elif line.startswith('SNAP='):
+            val = line[5:].strip()
+            if NAS_SNAPSHOT_RE.match(val):
+                info['snapshotlar'].append(val)
+        elif line.startswith('DISK='):
+            parts = line[5:].strip().split(':')
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                info['disk_toplam_kb'] = int(parts[0])
+                info['disk_bos_kb'] = int(parts[1])
+    info['snapshotlar'] = sorted(set(info['snapshotlar']), reverse=True)
+    return info
+
+
+def _nas_ssh_error_message(result, cfg):
+    detail = ((result.stderr or '') + '\n' + (result.stdout or '')).strip()
+    low = detail.lower()
+    if 'permission denied' in low or 'publickey' in low:
+        return f"SSH kimlik doğrulaması reddedildi ({cfg['kullanici']}@{cfg['host']}). Anahtarın NAS'a eklendiğini doğrulayın."
+    if 'connection refused' in low:
+        return f"SSH bağlantısı reddedildi ({cfg['host']}:{cfg['port']}). TerraMaster'da SSH servisinin açık olduğunu kontrol edin."
+    if 'no route to host' in low or 'network is unreachable' in low or 'timed out' in low:
+        return f"NAS'a ulaşılamadı ({cfg['host']}). Aynı yerel ağda olduğunuzu kontrol edin."
+    if 'NO_RSYNC' in detail:
+        return "NAS üzerinde rsync komutu bulunamadı."
+    if 'NO_DIR' in detail:
+        return f"NAS hedef klasörü oluşturulamadı: {cfg['hedef_yol']}"
+    if 'NO_WRITE' in detail:
+        return f"NAS hedef klasörüne yazma izni yok: {cfg['hedef_yol']}"
+    return ('SSH hatası: ' + detail.splitlines()[-1][:220]) if detail else f'SSH komutu hata koduyla döndü ({result.returncode})'
+
+
 class Core:
     """The vault's own CLI and engine. Every read and write in this module goes through them."""
 
@@ -462,6 +652,9 @@ class Core:
         import serobeyinn_v3_sync
         self.statuses = tuple(serobeyinn_v3_sync.TASK_STATUSES)
         self.started_version = self.version()
+        self._backup_lock = threading.Lock()
+        self._backup_thread = None
+        self._backup_job = {'calisiyor': False, 'asama': 'bosta', 'mesaj': '', 'baslangic': None, 'bitis': None, 'snapshot': None}
 
     def version(self):
         try:
@@ -781,6 +974,310 @@ class Core:
             raise
         return {'baslik': title}
 
+    # --- NAS yedekleme ---------------------------------------------------
+    def _backup_path(self):
+        return self.state / 'web' / 'nas-backup.json'
+
+    def _backup_read(self):
+        try:
+            raw = json.loads(self._backup_path().read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        try:
+            cfg = _nas_validate_config(raw.get('ayarlar'))
+        except WebError:
+            cfg = dict(NAS_DEFAULT_CONFIG)
+        history = raw.get('gecmis') if isinstance(raw.get('gecmis'), list) else []
+        snapshots = raw.get('snapshotlar') if isinstance(raw.get('snapshotlar'), list) else []
+        snapshots = [s for s in snapshots if isinstance(s, str) and NAS_SNAPSHOT_RE.match(s)]
+        latest = raw.get('latest') if isinstance(raw.get('latest'), str) and NAS_SNAPSHOT_RE.match(raw.get('latest')) else None
+        disk = raw.get('disk') if isinstance(raw.get('disk'), dict) else None
+        son = raw.get('son_yedek') if isinstance(raw.get('son_yedek'), dict) else None
+        return {
+            'ayarlar': cfg,
+            'son_yedek': son,
+            'gecmis': [row for row in history if isinstance(row, dict)][:NAS_HISTORY_LIMIT],
+            'snapshotlar': snapshots,
+            'latest': latest,
+            'disk': disk,
+        }
+
+    def _backup_write(self, record):
+        directory = self.state / 'web'
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        handle, tmp_name = tempfile.mkstemp(prefix='nas-backup-', suffix='.json', dir=directory)
+        try:
+            with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+                json.dump(record, stream, ensure_ascii=False, indent=2)
+            if os.name != 'nt':
+                os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, self._backup_path())
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    def backup_status(self):
+        saved = self._backup_read()
+        cfg = saved['ayarlar']
+        key = _nas_expand_key(cfg.get('anahtar_yolu', ''))
+        with self._backup_lock:
+            job = dict(self._backup_job)
+        return {
+            'ayarlar': cfg,
+            'kasa_yolu': str(self.vault),
+            'anahtar_var': bool(key and Path(key).is_file()),
+            'araclar': {
+                'ssh': bool(shutil.which('ssh')),
+                'rsync': bool(_nas_find_local_rsync()),
+            },
+            'islem': job,
+            'son_yedek': saved['son_yedek'],
+            'gecmis': saved['gecmis'],
+            'snapshotlar': saved['snapshotlar'],
+            'latest': saved['latest'],
+            'disk': saved['disk'],
+            'haric_tutulanlar': list(NAS_EXCLUDES),
+        }
+
+    def backup_save_config(self, data):
+        with self._backup_lock:
+            if self._backup_job.get('calisiyor'):
+                raise WebError(409, 'Yedekleme sürerken ayarlar değiştirilemez')
+        saved = self._backup_read()
+        cfg = _nas_validate_config(data, existing=saved['ayarlar'])
+        saved['ayarlar'] = cfg
+        self._backup_write(saved)
+        return self.backup_status()
+
+    def _nas_probe(self, cfg):
+        qdest = shlex.quote(cfg['hedef_yol'])
+        script = (
+            'set -e\n'
+            'RSYNC_BIN=$(command -v rsync 2>/dev/null || true)\n'
+            'if [ -z "$RSYNC_BIN" ]; then\n'
+            '  for p in /usr/bin/rsync /usr/local/bin/rsync /opt/bin/rsync; do\n'
+            '    if [ -x "$p" ]; then RSYNC_BIN="$p"; break; fi\n'
+            '  done\n'
+            'fi\n'
+            'if [ -z "$RSYNC_BIN" ]; then echo "NO_RSYNC"; exit 42; fi\n'
+            'echo "RSYNC=$RSYNC_BIN"\n'
+            f'DEST={qdest}\n'
+            'if [ ! -d "$DEST" ]; then mkdir -p "$DEST" 2>/dev/null || { echo "NO_DIR"; exit 43; }; fi\n'
+            'if [ ! -w "$DEST" ]; then echo "NO_WRITE"; exit 44; fi\n'
+            'echo "WRITE=OK"\n'
+            'LATEST=""\n'
+            'if [ -L "$DEST/latest" ]; then\n'
+            '  TARGET=$(readlink "$DEST/latest" 2>/dev/null || true)\n'
+            '  LATEST=$(basename "$TARGET" 2>/dev/null || true)\n'
+            'fi\n'
+            'echo "LATEST=$LATEST"\n'
+            'if [ -d "$DEST/snapshots" ]; then\n'
+            '  ls -1r "$DEST/snapshots" 2>/dev/null | head -n 100 | while IFS= read -r s; do echo "SNAP=$s"; done\n'
+            'fi\n'
+            'DISK=$(df -Pk "$DEST" 2>/dev/null | awk \'NR==2 {print $2 ":" $4}\')\n'
+            'echo "DISK=$DISK"\n'
+        )
+        result = _nas_run_ssh(cfg, script, timeout=20)
+        if result.returncode != 0:
+            raise WebError(502, _nas_ssh_error_message(result, cfg))
+        info = _nas_parse_probe(result.stdout)
+        if not info['rsync']:
+            raise WebError(502, 'NAS üzerinde rsync bulunamadı')
+        if not info['yazma']:
+            raise WebError(502, f"NAS hedef klasörüne yazılamıyor: {cfg['hedef_yol']}")
+        return info
+
+    def backup_test(self, data=None):
+        saved = self._backup_read()
+        cfg = _nas_validate_config(data, existing=saved['ayarlar']) if isinstance(data, dict) and data else saved['ayarlar']
+        if not _nas_find_local_rsync():
+            raise WebError(400, 'Bu makinede rsync komutu bulunamadı')
+        info = self._nas_probe(cfg)
+        disk = None
+        if info['disk_toplam_kb'] is not None and info['disk_bos_kb'] is not None:
+            disk = {'toplam_kb': info['disk_toplam_kb'], 'bos_kb': info['disk_bos_kb']}
+        saved['snapshotlar'] = info['snapshotlar']
+        saved['latest'] = info['latest']
+        saved['disk'] = disk
+        self._backup_write(saved)
+        return {
+            'durum': 'tamam',
+            'mesaj': f"Bağlantı başarılı: {cfg['kullanici']}@{cfg['host']}:{cfg['hedef_yol']}",
+            'uzak_rsync': info['rsync'],
+            'snapshotlar': info['snapshotlar'],
+            'latest': info['latest'],
+            'disk': disk,
+        }
+
+    def backup_start(self, data=None):
+        saved = self._backup_read()
+        cfg = _nas_validate_config(data, existing=saved['ayarlar']) if isinstance(data, dict) and data else saved['ayarlar']
+        if not shutil.which('ssh'):
+            raise WebError(400, 'Bu makinede ssh komutu bulunamadı')
+        if not _nas_find_local_rsync():
+            raise WebError(400, 'Bu makinede rsync komutu bulunamadı')
+        # Validate SSH key existence up front before spawning background worker.
+        _nas_ssh_opts(cfg)
+        stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        started = _nas_now_iso()
+        with self._backup_lock:
+            if self._backup_job.get('calisiyor'):
+                raise WebError(409, 'Bir yedekleme zaten çalışıyor')
+            self._backup_job = {
+                'calisiyor': True,
+                'asama': 'hazirlik',
+                'mesaj': 'NAS bağlantısı ve önceki snapshot kontrol ediliyor…',
+                'baslangic': started,
+                'bitis': None,
+                'snapshot': stamp,
+            }
+            thread = threading.Thread(target=self._backup_worker, args=(cfg, stamp, started), daemon=True)
+            self._backup_thread = thread
+            thread.start()
+            return {'durum': 'baslatildi', 'islem': dict(self._backup_job)}
+
+    def _set_backup_job(self, **fields):
+        with self._backup_lock:
+            self._backup_job.update(fields)
+
+    def _backup_worker(self, cfg, stamp, started_iso):
+        t0 = time.monotonic()
+        dest = cfg['hedef_yol']
+        in_progress = f'{dest}/.in-progress-{stamp}'
+        qdest = shlex.quote(dest)
+        qtmp = shlex.quote(in_progress)
+        qstamp = shlex.quote(stamp)
+        outcome = {
+            'durum': 'hata',
+            'snapshot': stamp,
+            'baslangic': started_iso,
+            'bitis': None,
+            'sure_sn': 0.0,
+            'toplam_dosya': None,
+            'aktarilan_dosya': None,
+            'toplam_bayt': None,
+            'aktarilan_bayt': None,
+            'temizlenen': 0,
+            'mesaj': '',
+            'hata': '',
+        }
+        snapshots = None
+        latest = None
+        disk = None
+        try:
+            probe = self._nas_probe(cfg)
+            remote_rsync = probe['rsync']
+            prev = probe['latest'] if probe['latest'] and probe['latest'] in probe['snapshotlar'] else None
+            prep_script = f'set -e\nmkdir -p {qdest}/snapshots {qtmp}\n'
+            prep = _nas_run_ssh(cfg, prep_script, timeout=20)
+            if prep.returncode != 0:
+                raise WebError(502, _nas_ssh_error_message(prep, cfg))
+
+            self._set_backup_job(
+                asama='aktarim',
+                mesaj='Dosyalar NAS\'a aktarılıyor (değişmeyenler hardlink ile korunur)…' if prev
+                      else 'İlk tam yedek NAS\'a aktarılıyor…',
+            )
+            rsync_bin = _nas_find_local_rsync()
+            ssh_bin = shutil.which('ssh')
+            ssh_cmd = shlex.join([ssh_bin, *_nas_ssh_opts(cfg)])
+            cmd = [rsync_bin, '-aH', '--delete', '--stats']
+            if remote_rsync and remote_rsync != '/usr/bin/rsync':
+                cmd.append('--rsync-path=' + remote_rsync)
+            for pattern in NAS_EXCLUDES:
+                cmd.append('--exclude=' + pattern)
+            if prev and NAS_SNAPSHOT_RE.match(prev):
+                cmd.append(f'--link-dest={dest}/snapshots/{prev}')
+            cmd.extend(['-e', ssh_cmd, str(self.vault) + '/', f"{cfg['kullanici']}@{cfg['host']}:{shlex.quote(in_progress)}/"])
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                raise WebError(504, 'rsync aktarımı zaman aşımına uğradı')
+            except OSError as exc:
+                raise WebError(500, 'rsync çalıştırılamadı: ' + str(exc)[:200])
+            # Exit code 24 = "vanished source files" (benign when temp files disappear during backup)
+            if res.returncode not in (0, 24):
+                detail = (res.stderr or res.stdout or '').strip().splitlines()
+                tail = detail[-1][:240] if detail else f'çıkış kodu {res.returncode}'
+                raise WebError(502, f'rsync hatası: {tail}')
+
+            stats = _nas_parse_rsync_stats(res.stdout)
+            outcome.update(stats)
+
+            self._set_backup_job(asama='tamamlama', mesaj='Snapshot sabitleniyor ve eski kayıtlar kontrol ediliyor…')
+            fin_script = (
+                'set -e\n'
+                f'DEST={qdest}\n'
+                f'STAMP={qstamp}\n'
+                f'mv {qtmp} "$DEST/snapshots/$STAMP"\n'
+                'ln -sfn "snapshots/$STAMP" "$DEST/latest"\n'
+                'ls -1r "$DEST/snapshots" 2>/dev/null | head -n 400 | while IFS= read -r s; do echo "SNAP=$s"; done\n'
+                'DISK=$(df -Pk "$DEST" 2>/dev/null | awk \'NR==2 {print $2 ":" $4}\')\n'
+                'echo "DISK=$DISK"\n'
+            )
+            fin = _nas_run_ssh(cfg, fin_script, timeout=30)
+            if fin.returncode != 0:
+                raise WebError(502, _nas_ssh_error_message(fin, cfg))
+            fin_info = _nas_parse_probe(fin.stdout)
+            snapshots = fin_info['snapshotlar']
+            if stamp not in snapshots:
+                snapshots = [stamp] + snapshots
+            latest = stamp
+            if fin_info['disk_toplam_kb'] is not None and fin_info['disk_bos_kb'] is not None:
+                disk = {'toplam_kb': fin_info['disk_toplam_kb'], 'bos_kb': fin_info['disk_bos_kb']}
+
+            keep = cfg.get('saklama', 30)
+            pruned = 0
+            if keep > 0 and len(snapshots) > keep:
+                to_drop = [s for s in snapshots[keep:] if s != stamp and NAS_SNAPSHOT_RE.match(s)]
+                if to_drop:
+                    drop_cmds = ' && '.join(
+                        f'rm -rf -- {shlex.quote(dest + "/snapshots/" + s)}' for s in to_drop
+                    )
+                    pr = _nas_run_ssh(cfg, drop_cmds, timeout=60)
+                    if pr.returncode == 0:
+                        pruned = len(to_drop)
+                        snapshots = [s for s in snapshots if s not in set(to_drop)]
+            outcome['temizlenen'] = pruned
+            outcome['durum'] = 'basarili'
+            outcome['mesaj'] = f"Yedek tamamlandı: {stamp}" + (f' ({pruned} eski yedek temizlendi)' if pruned else '')
+        except Exception as exc:
+            msg = exc.message if isinstance(exc, WebError) else f'{type(exc).__name__}: {exc}'
+            outcome['hata'] = msg[:300]
+            outcome['mesaj'] = 'Yedekleme başarısız: ' + msg[:240]
+            try:
+                _nas_run_ssh(cfg, f'rm -rf -- {qtmp}', timeout=15)
+            except Exception:
+                pass
+        finally:
+            finished_iso = _nas_now_iso()
+            outcome['bitis'] = finished_iso
+            outcome['sure_sn'] = round(time.monotonic() - t0, 1)
+            try:
+                saved = self._backup_read()
+                saved['son_yedek'] = outcome
+                saved['gecmis'] = ([outcome] + saved['gecmis'])[:NAS_HISTORY_LIMIT]
+                if snapshots is not None:
+                    saved['snapshotlar'] = snapshots
+                if latest is not None:
+                    saved['latest'] = latest
+                if disk is not None:
+                    saved['disk'] = disk
+                self._backup_write(saved)
+            except Exception:
+                pass
+            self._set_backup_job(
+                calisiyor=False,
+                asama='tamam' if outcome['durum'] == 'basarili' else 'hata',
+                mesaj=outcome['mesaj'],
+                bitis=finished_iso,
+            )
+
 
 class WebServer(HTTPServer):
     # SO_REUSEADDR lets a second Windows listener bind a port that is already in use.
@@ -959,6 +1456,7 @@ class Handler(BaseHTTPRequestHandler):
             '/api/not': lambda: _note(core, query.get('yol', [''])[0]),
             '/api/gozden-gecir': core.review,
             '/api/guncelleme': core.update_status,
+            '/api/yedek': core.backup_status,
             '/api/seromem/status': seromem_status,
             '/api/seromem/observations': lambda: _seromem_list('/api/observations', query),
             '/api/seromem/summaries': lambda: _seromem_list('/api/summaries', query),
@@ -1049,6 +1547,9 @@ class Handler(BaseHTTPRequestHandler):
                   '/api/esitle': lambda _: core.sync(), '/api/hafiza/sikistir': lambda _: core.compact(),
                   '/api/ayarlar': core.set_web_title, '/api/guncelleme/kontrol': core.update_check,
                   '/api/guncelleme/uygula': core.update_apply,
+                  '/api/yedek/ayarlar': core.backup_save_config,
+                  '/api/yedek/test': core.backup_test,
+                  '/api/yedek/baslat': core.backup_start,
                   '/api/seromem/export-to-vault': lambda d: seromem_export(core, d),
                   '/api/seromem/sil': lambda d: seromem_delete(core, d),
                   '/api/seromem/gizle': lambda d: seromem_hide(core, d),

@@ -5,7 +5,7 @@ description: SeroBeyinn kurulumunu yeni resmi sürüme günceller, sürümü kon
 
 # Beyni güncelle
 
-Tek güncelleme aracı vault kökündeki `serobeyinn.py` dosyasıdır. macOS/Linux'ta `python3`, Windows'ta `py -3` kullan. Kendi curl/copy/git-pull zincirinle kullanıcı vault'unu güncelleme.
+Tek güncelleme aracı vault kökündeki `serobeyinn.py` dosyasıdır (çalışma dizininde yoksa varsayılan kasa yolu `~/.serobeyinn`). macOS/Linux'ta `python3`, Windows'ta `py -3` kullan. Kendi curl/copy/git-pull zincirinle kullanıcı vault'unu güncelleme.
 
 - Kullanıcı yalnız sürüm soruyorsa `python3 serobeyinn.py update --check --metadata-only` çalıştır; kurulum yapma.
 - Kullanıcı güncellemeyi istiyorsa `python3 serobeyinn.py update` çalıştır. Bu istek rutin yerel güncelleme için yetkilendirmedir; ikinci kez izin isteme. Resmi stable sürüm varsayılandır; preview veya özel paket ancak kullanıcı onu seçtiyse kullanılır.

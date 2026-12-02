@@ -474,8 +474,16 @@ h1::before { content: '>_ '; color: var(--limon-koyu); }
 #gorunum-canli-hafiza h1::before { content: '>_ 06 // '; }
 #gorunum-makbuzlar h1::before { content: '>_ 07 // '; }
 #gorunum-hafiza h1::before { content: '>_ 08 // '; }
-#gorunum-guncelleme h1::before { content: '>_ 09 // '; }
-#gorunum-yardim h1::before { content: '>_ 10 // '; }
+#gorunum-yedek h1::before { content: '>_ 09 // '; }
+#gorunum-guncelleme h1::before { content: '>_ 10 // '; }
+#gorunum-yardim h1::before { content: '>_ 11 // '; }
+.yedek-durum-kutu { font-family: var(--mono); font-size: 12px; padding: 10px 12px; border: 1px solid var(--cizgi);
+  border-radius: var(--yaricap); background: var(--girdi); color: var(--metin); margin-bottom: 14px; }
+.yedek-durum-kutu.calisiyor { border-color: var(--limon); color: var(--limon); }
+.yedek-durum-kutu.hata { border-color: var(--kirmizi); color: var(--kirmizi); }
+.yedek-satir { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.yedek-haric { margin-top: 10px; font-size: 12px; color: var(--soluk); }
+.yedek-haric code { font-family: var(--mono); font-size: 11px; color: var(--mavi); }
 h2 { font-family: var(--mono); font-size: 12.5px; color: var(--limon); letter-spacing: .05em; }
 .aciklama { color: var(--soluk); }
 /* Kartlar, kutular */
@@ -2290,8 +2298,192 @@ APP_JS = r"""
     dugme.disabled = SALT_OKUNUR;
   }
 
+  // --- NAS yedekleme ------------------------------------------------------
+  let yedekPol = null, yedekSonAyar = null, yedekAktifTakip = false;
+  function yedekPolDurdur() {
+    if (yedekPol && typeof clearTimeout === 'function') { clearTimeout(yedekPol); }
+    yedekPol = null;
+  }
+  function yedekBayt(bayt) {
+    if (bayt === null || bayt === undefined || isNaN(Number(bayt))) { return '-'; }
+    const deger = Number(bayt);
+    const birimler = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0, v = deger;
+    while (v >= 1024 && i < birimler.length - 1) { v /= 1024; i += 1; }
+    return (i === 0 ? Math.round(v) : v.toFixed(1).replace('.', ',')) + ' ' + birimler[i];
+  }
+  function yedekFormDoldur(ayarlar) {
+    if (!ayarlar) { return; }
+    const form = $('yedek-form');
+    if (!form || !form.elements) { return; }
+    ['host', 'port', 'kullanici', 'hedef_yol', 'anahtar_yolu', 'saklama'].forEach(function (k) {
+      if (form.elements[k]) { form.elements[k].value = ayarlar[k] === undefined || ayarlar[k] === null ? '' : String(ayarlar[k]); }
+    });
+  }
+  function yedekFormOku() {
+    const form = $('yedek-form');
+    return {
+      host: form.elements.host.value.trim(),
+      port: Number(form.elements.port.value || 22),
+      kullanici: form.elements.kullanici.value.trim(),
+      hedef_yol: form.elements.hedef_yol.value.trim(),
+      anahtar_yolu: form.elements.anahtar_yolu.value.trim(),
+      saklama: Number(form.elements.saklama.value === '' ? 30 : form.elements.saklama.value)
+    };
+  }
+  function yedekFormDegistiMi() {
+    if (!yedekSonAyar) { return false; }
+    const mevcut = yedekFormOku();
+    return ['host', 'port', 'kullanici', 'hedef_yol', 'anahtar_yolu', 'saklama'].some(function (k) {
+      return String(mevcut[k]) !== String(yedekSonAyar[k]);
+    });
+  }
+  function yedekCiz(veri, formuDoldur) {
+    const islem = veri.islem || {};
+    const calisiyor = !!islem.calisiyor;
+    const son = veri.son_yedek || null;
+    const rozet = $('yedek-rozet');
+    if (calisiyor) { rozet.textContent = 'Yedekleniyor…'; rozet.className = 'rozet uyari'; }
+    else if (son && son.durum === 'basarili') { rozet.textContent = 'Hazır · Son yedek başarılı'; rozet.className = 'rozet iyi'; }
+    else if (son && son.durum === 'hata') { rozet.textContent = 'Son yedek hatalı'; rozet.className = 'rozet kotu'; }
+    else { rozet.textContent = veri.anahtar_var ? 'Hazır' : 'SSH anahtarı gerekli'; rozet.className = 'rozet ' + (veri.anahtar_var ? 'iyi' : 'uyari'); }
+
+    const ozet = bosalt($('yedek-ozet'));
+    const sonDurum = son ? (son.durum === 'basarili' ? ['Başarılı', 'iyi'] : ['Hata', 'kotu']) : ['Yok', ''];
+    const sonDetay = son ? (zaman(son.bitis || son.baslangic) + (son.sure_sn !== undefined ? ' · ' + son.sure_sn + ' sn' : '')) : 'Henüz yedek alınmadı';
+    const snaps = Array.isArray(veri.snapshotlar) ? veri.snapshotlar : [];
+    const disk = veri.disk;
+    const diskDeger = disk ? yedekBayt(disk.bos_kb * 1024) : '-';
+    const diskAlt = disk ? ('Toplam: ' + yedekBayt(disk.toplam_kb * 1024)) : 'Görmek için Bağlantıyı Test Et';
+    const aracHazir = veri.araclar && veri.araclar.ssh && veri.araclar.rsync && veri.anahtar_var;
+    ozet.append(
+      kart('Son yedek', son ? (son.snapshot || '-') : 'Henüz yok', el('span', { class: 'rozet ' + sonDurum[1], text: sonDurum[0] }), null, sonDetay),
+      kart('Snapshotlar', String(snaps.length), el('span', { class: 'rozet', text: veri.latest ? 'latest: ' + veri.latest : 'Boş' }), null, 'Saklama limiti: ' + (veri.ayarlar && veri.ayarlar.saklama === 0 ? 'Sınırsız' : ((veri.ayarlar && veri.ayarlar.saklama) || 30))),
+      kart('NAS boş alan', diskDeger, el('span', { class: 'rozet', text: (veri.ayarlar && veri.ayarlar.host) || '' }), null, diskAlt),
+      kart('SSH & rsync', aracHazir ? 'Hazır' : 'Eksik', el('span', { class: 'rozet ' + (aracHazir ? 'iyi' : 'uyari'), text: veri.anahtar_var ? 'Anahtar bulundu' : 'Anahtar bulunamadı' }), null, 'Kaynak: ' + (veri.kasa_yolu || ''))
+    );
+
+    const kutu = $('yedek-durum-kutu');
+    kutu.className = 'yedek-durum-kutu' + (calisiyor ? ' calisiyor' : (son && son.durum === 'hata' && !calisiyor ? ' hata' : ''));
+    if (calisiyor) {
+      kutu.textContent = '[' + (islem.asama || 'calisiyor') + '] ' + (islem.mesaj || 'Yedekleniyor…');
+    } else if (son && son.durum === 'hata') {
+      kutu.textContent = son.mesaj || son.hata || 'Son yedek başarısız oldu.';
+    } else if (son && son.durum === 'basarili') {
+      const ek = [];
+      if (son.aktarilan_dosya !== null && son.aktarilan_dosya !== undefined) { ek.push(son.aktarilan_dosya + ' dosya aktarıldı'); }
+      if (son.aktarilan_bayt !== null && son.aktarilan_bayt !== undefined) { ek.push(yedekBayt(son.aktarilan_bayt)); }
+      kutu.textContent = son.mesaj + (ek.length ? ' · ' + ek.join(' · ') : '');
+    } else {
+      kutu.textContent = 'Henüz NAS yedeği alınmadı. Önce Bağlantıyı Test Et, sonra Şimdi Yedekle düğmesine bas.';
+    }
+
+    if (formuDoldur || !yedekSonAyar) { yedekFormDoldur(veri.ayarlar); }
+    yedekSonAyar = veri.ayarlar || yedekSonAyar;
+
+    const sListe = bosalt($('yedek-snapshotlar'));
+    if (!snaps.length) {
+      sListe.append(el('li', { class: 'bos', text: 'Henüz listelenmiş snapshot yok. Bağlantıyı Test Et veya Şimdi Yedekle.' }));
+    } else {
+      snaps.forEach(function (ad) {
+        const guncel = ad === veri.latest;
+        sListe.append(el('li', {},
+          el('div', { class: 'yedek-satir' },
+            el('code', { text: ad }),
+            guncel ? el('span', { class: 'rozet iyi', text: 'latest' }) : el('span', { class: 'rozet', text: 'snapshot' }))));
+      });
+    }
+
+    const haric = bosalt($('yedek-haric'));
+    haric.append(document.createTextNode('Hariç tutulan geçici/kilit dosyaları: '));
+    (veri.haric_tutulanlar || []).forEach(function (p, i) {
+      if (i > 0) { haric.append(document.createTextNode(', ')); }
+      haric.append(el('code', { text: p }));
+    });
+
+    const gListe = bosalt($('yedek-gecmis'));
+    const gecmis = Array.isArray(veri.gecmis) ? veri.gecmis : [];
+    if (!gecmis.length) {
+      gListe.append(el('li', { class: 'bos', text: 'Henüz kayıtlı yedekleme işlemi yok.' }));
+    } else {
+      gecmis.forEach(function (r) {
+        const iyi = r.durum === 'basarili';
+        const bilgi = el('div', { class: 'ust-bilgi' },
+          el('span', { class: 'rozet ' + (iyi ? 'iyi' : 'kotu'), text: iyi ? 'başarılı' : 'hata' }),
+          el('span', { text: zaman(r.bitis || r.baslangic) }),
+          r.sure_sn !== undefined ? el('span', { text: r.sure_sn + ' sn' }) : null,
+          r.aktarilan_bayt !== null && r.aktarilan_bayt !== undefined ? el('span', { text: yedekBayt(r.aktarilan_bayt) }) : null);
+        gListe.append(el('li', {},
+          el('div', { class: 'yedek-satir' }, el('strong', { text: r.snapshot || 'Yedek' }), bilgi),
+          el('div', { class: 'aciklama', text: r.mesaj || r.hata || '' })));
+      });
+    }
+
+    const kilitli = SALT_OKUNUR || calisiyor;
+    $('yedek-baslat').disabled = kilitli;
+    $('yedek-test-ust').disabled = kilitli;
+    $('yedek-test-btn').disabled = kilitli;
+    $('yedek-kaydet-btn').disabled = kilitli;
+
+    if (calisiyor) {
+      yedekAktifTakip = true;
+      yedekPolDurdur();
+      if (typeof setTimeout === 'function') {
+        yedekPol = setTimeout(function () { yedek(false); }, 1200);
+      }
+    } else if (yedekAktifTakip) {
+      yedekAktifTakip = false;
+      yedekPolDurdur();
+      if (son) { bildir(son.mesaj || 'Yedekleme bitti', son.durum !== 'basarili'); }
+    }
+  }
+  async function yedek(formuDoldur) {
+    const veri = await api('/api/yedek');
+    yedekCiz(veri, formuDoldur !== false);
+  }
+  async function yedekAyarKaydet(event) {
+    event.preventDefault();
+    const dugme = $('yedek-kaydet-btn');
+    dugme.disabled = true;
+    try {
+      const veri = await api('/api/yedek/ayarlar', yedekFormOku());
+      yedekCiz(veri, true);
+      bildir('NAS ayarları kaydedildi.');
+    } catch (error) { bildir('Kaydedilemedi: ' + error.message, true); dugme.disabled = SALT_OKUNUR; }
+  }
+  async function yedekTestEt() {
+    $('yedek-test-ust').disabled = $('yedek-test-btn').disabled = true;
+    $('yedek-durum-kutu').className = 'yedek-durum-kutu calisiyor';
+    $('yedek-durum-kutu').textContent = 'NAS SSH bağlantısı ve yazma izni test ediliyor…';
+    try {
+      const sonuc = await api('/api/yedek/test', yedekFormOku());
+      bildir(sonuc.mesaj);
+      await yedek(false);
+    } catch (error) {
+      $('yedek-durum-kutu').className = 'yedek-durum-kutu hata';
+      $('yedek-durum-kutu').textContent = 'Test başarısız: ' + error.message;
+      bildir('Test başarısız: ' + error.message, true);
+      $('yedek-test-ust').disabled = $('yedek-test-btn').disabled = SALT_OKUNUR;
+    }
+  }
+  async function yedekBaslat() {
+    $('yedek-baslat').disabled = true;
+    try {
+      if (yedekFormDegistiMi()) {
+        await api('/api/yedek/ayarlar', yedekFormOku());
+      }
+      await api('/api/yedek/baslat', {});
+      yedekAktifTakip = true;
+      bildir('NAS yedekleme başlatıldı…');
+      await yedek(false);
+    } catch (error) {
+      bildir('Başlatılamadı: ' + error.message, true);
+      $('yedek-baslat').disabled = SALT_OKUNUR;
+    }
+  }
+
   // --- gezinme ------------------------------------------------------------
-  const YUKLE = { kokpit: kokpit, gorevler: gorevler, graf: graf, 'gozden-gecir': gozgecir, arama: null, makbuzlar: makbuzlar, hafiza: hafiza, 'canli-hafiza': canliHafiza, guncelleme: guncelleme, yardim: null };
+  const YUKLE = { kokpit: kokpit, gorevler: gorevler, graf: graf, 'gozden-gecir': gozgecir, arama: null, makbuzlar: makbuzlar, hafiza: hafiza, 'canli-hafiza': canliHafiza, yedek: yedek, guncelleme: guncelleme, yardim: null };
   function goster() {
     let ad = window.location.hash.replace('#', '');
     if (!(ad in YUKLE)) { ad = 'kokpit'; }
@@ -2299,6 +2491,7 @@ APP_JS = r"""
       sonGozdenYukleme += 1;
       sonGozdenOnizleme += 1;
     }
+    if (ad !== 'yedek') { yedekPolDurdur(); }
     document.querySelectorAll('.gorunum').forEach(function (g) { g.hidden = g.id !== 'gorunum-' + ad; });
     document.querySelectorAll('.yan nav a').forEach(function (a) { a.classList.toggle('secili', a.dataset.gorunum === ad); });
     if (YUKLE[ad]) { YUKLE[ad]().catch(function (error) { bildir(error.message, true); }); }
@@ -2488,6 +2681,15 @@ APP_JS = r"""
     $('guncelleme-kaynak').addEventListener('change', guncellemeKaynakDegisti);
     $('guncelleme-kontrol').addEventListener('click', guncellemeKontrolEt);
     $('guncelleme-uygula').addEventListener('click', guncellemeUygula);
+    $('yedek-yenile').addEventListener('click', function () { yedek(true); });
+    $('yedek-test-ust').addEventListener('click', yedekTestEt);
+    $('yedek-test-btn').addEventListener('click', yedekTestEt);
+    $('yedek-baslat').addEventListener('click', yedekBaslat);
+    $('yedek-form').addEventListener('submit', yedekAyarKaydet);
+    $('yedek-baslat').disabled = SALT_OKUNUR;
+    $('yedek-test-ust').disabled = SALT_OKUNUR;
+    $('yedek-test-btn').disabled = SALT_OKUNUR;
+    $('yedek-kaydet-btn').disabled = SALT_OKUNUR;
     ['keydown', 'pointerdown', 'wheel'].forEach(function (name) { window.addEventListener(name, etkinlik, { passive: true }); });
     window.addEventListener('hashchange', goster);
     document.addEventListener('keydown', aramaKisayolu);
@@ -2529,6 +2731,7 @@ _INDEX = """<!DOCTYPE html>
       <a href="#makbuzlar" data-gorunum="makbuzlar" title="İşlem Kayıtları (Receipts)">Kayıtlar</a>
       <span class="nav-etiket">Sistem</span>
       <a href="#hafiza" data-gorunum="hafiza">Hafıza</a>
+      <a href="#yedek" data-gorunum="yedek">NAS Yedek</a>
       <a href="#guncelleme" data-gorunum="guncelleme">Güncelleme</a>
       <a href="#yardim" data-gorunum="yardim">Yardım</a>
     </nav>
@@ -2829,6 +3032,54 @@ _INDEX = """<!DOCTYPE html>
         <span id="sm-not" class="aciklama"></span>
       </div>
       <ul id="sm-liste" class="liste"></ul>
+    </section>
+    <section id="gorunum-yedek" class="gorunum" hidden>
+      <div class="kokpit-ust">
+        <div class="kokpit-ust-sol">
+          <h1>NAS Yedek</h1>
+          <span id="yedek-rozet" class="rozet">…</span>
+        </div>
+        <div class="kokpit-ust-sag">
+          <button id="yedek-yenile" type="button" class="ikincil">Yenile</button>
+          <button id="yedek-test-ust" type="button" class="ikincil">Bağlantıyı Test Et</button>
+          <button id="yedek-baslat" type="button">Şimdi Yedekle</button>
+        </div>
+      </div>
+      <p class="aciklama">SeroBeyinn kasasını SSH + <code>rsync --link-dest</code> ile NAS üzerinde tarihli snapshot klasörlerine yedekler. Değişmeyen dosyalar hardlink ile yer kaplamaz; parola saklanmaz, yalnız bu düğmeye bastığında NAS'a bağlanır.</p>
+      <div id="yedek-ozet" class="izgara"></div>
+      <div id="yedek-durum-kutu" class="yedek-durum-kutu">Durum yükleniyor…</div>
+      <div class="kokpit-ikili">
+        <div class="kokpit-sutun">
+          <div class="kokpit-bolum">
+            <h2>NAS Bağlantı Ayarları</h2>
+            <p class="sutun-aciklama">Ayarlar makine-yerel <code>state/web/nas-backup.json</code> dosyasında (0600) tutulur; kasaya veya Git'e yazılmaz.</p>
+            <form id="yedek-form" class="form" autocomplete="off">
+              <label>NAS IP / Host<input name="host" required maxlength="253" placeholder="192.168.1.126"></label>
+              <label>SSH Port<input name="port" type="number" min="1" max="65535" required value="9222"></label>
+              <label>SSH Kullanıcı<input name="kullanici" required maxlength="64" placeholder="benkays"></label>
+              <label>Saklama adedi (0 = sınırsız)<input name="saklama" type="number" min="0" max="365" required value="30"></label>
+              <label class="genis">NAS Hedef Klasörü<input name="hedef_yol" required maxlength="240" placeholder="/Volume1/SeroBeyinn"></label>
+              <label class="genis">SSH Anahtar Yolu<input name="anahtar_yolu" maxlength="240" placeholder="~/.ssh/serobeyinn_nas_ed25519"></label>
+              <div class="arac-cubugu">
+                <button id="yedek-kaydet-btn" type="submit">Ayarları Kaydet</button>
+                <button id="yedek-test-btn" type="button" class="ikincil">Bağlantıyı Test Et</button>
+              </div>
+            </form>
+          </div>
+          <div class="kokpit-bolum">
+            <h2>Son İşlemler</h2>
+            <ul id="yedek-gecmis" class="liste"></ul>
+          </div>
+        </div>
+        <div class="kokpit-sutun">
+          <div class="kokpit-bolum">
+            <h2>NAS'taki Snapshotlar</h2>
+            <p class="sutun-aciklama">Her klasör tam ve doğrudan gezilebilir bir kasa kopyasıdır (<code>snapshots/YYYY-AA-GG_SS-DD-SN</code>).</p>
+            <ul id="yedek-snapshotlar" class="liste"></ul>
+            <p id="yedek-haric" class="yedek-haric"></p>
+          </div>
+        </div>
+      </div>
     </section>
     <section id="gorunum-guncelleme" class="gorunum" hidden>
       <div class="kokpit-ust">
