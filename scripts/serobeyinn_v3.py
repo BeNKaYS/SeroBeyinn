@@ -1225,6 +1225,27 @@ def parser(note_namespace=None, is_json=False):
     trace.add_argument("--projects-dir", type=Path,
                        help="backfill: one explicitly chosen Claude Code project folder instead of this vault's")
     trace.add_argument("--limit", type=int, help="backfill dry run: pending sessions to list (1-200, default 20)")
+    history_import = sub.add_parser("gecmis-import", help="Preview, stage (outside vault, secret-redacted), list, or clean ChatGPT/Claude/Gemini exports")
+    history_import.add_argument("--source", type=Path, help="Local export .zip, .json, or extracted folder path")
+    history_import.add_argument("--source-type", choices=("auto", "chatgpt", "claude", "gemini"), default="auto",
+                                help="Export format (default: auto)")
+    history_mode = history_import.add_mutually_exclusive_group()
+    history_mode.add_argument("--preview", action="store_true", help="Read-only preview (default when --source is given)")
+    history_mode.add_argument("--stage", action="store_true", help="Write secret-redacted chunks outside vault in local state")
+    history_mode.add_argument("--list", action="store_true", help="List existing staged runs in local state")
+    history_mode.add_argument("--cleanup", action="store_true", help="Delete staged temporary chunks from local state")
+    history_import.add_argument("--start", help="Inclusive start date (YYYY-MM-DD)")
+    history_import.add_argument("--end", help="Inclusive end date (YYYY-MM-DD)")
+    history_import.add_argument("--exclude-keyword", action="append", dest="exclude_keywords", default=[],
+                                help="Skip conversations containing keyword (case-insensitive, repeatable)")
+    history_import.add_argument("--roles", choices=("user", "both"), default="user",
+                                help="Extract user messages only (default) or user and assistant messages")
+    history_import.add_argument("--mask-pii", action="store_true", help="Also mask email addresses and phone numbers")
+    history_import.add_argument("--all-dates", action="store_true",
+                                help="Include all dates even when export exceeds 50 MB (otherwise last 12 months)")
+    history_import.add_argument("--run-id", help="Staged run id to delete with --cleanup")
+    history_import.add_argument("--all", action="store_true", dest="cleanup_all",
+                                help="Delete all staged runs with --cleanup")
     skill = sub.add_parser("skill-import", help="Import one explicitly chosen skill directory")
     skill.add_argument("--source", type=Path, required=True)
     skill.add_argument("--name")
@@ -1466,7 +1487,7 @@ def main(argv=None, return_result=False):
         if read_only_context and args.jev:
             raise ValueError("context --no-sync cannot be combined with --jev")
         # The advisor switch reads and writes one small file; it needs no index or sync engine.
-        engine = load_engine() if args.command not in ("jev", "project-scope", "ingest-server", "bridge", "chat-trace", "mutation-queue", "workspace", "lint", "moc") else None
+        engine = load_engine() if args.command not in ("jev", "project-scope", "ingest-server", "bridge", "chat-trace", "gecmis-import", "mutation-queue", "workspace", "lint", "moc") else None
         store = engine.MemoryStore(state, vault, read_only=read_only_context) if engine else None
         sync = load_sync()(vault, state) if args.command in ("sync", "recover-views", "recap", "receipt", "task-update", "note-create", "note-read", "note-edit", "homepage-create", "task-create", "context", "jev-review", "jev-answer", "jev-memory", "history") and not read_only_context else None
         if args.command == "bridge":
@@ -2061,6 +2082,35 @@ def main(argv=None, return_result=False):
             else:
                 result = (chat_trace.settings(state) if args.action == 'status' else
                           chat_trace.configure(state, args.action == 'on'))
+        elif args.command == "gecmis-import":
+            _ensure_scripts_path()
+            import serobeyinn_v3_gecmis_import as gecmis_import
+            if args.list:
+                if args.source or args.run_id or args.cleanup_all:
+                    raise ValueError("--list cannot be combined with --source, --run-id or --all")
+                result = gecmis_import.list_staged(vault, state)
+            elif args.cleanup:
+                if args.source:
+                    raise ValueError("--cleanup cannot be combined with --source")
+                result = gecmis_import.cleanup(vault, state, run_id=args.run_id, remove_all=args.cleanup_all)
+            else:
+                if not args.source:
+                    raise ValueError("gecmis-import requires --source (or use --list / --cleanup)")
+                if args.run_id or args.cleanup_all:
+                    raise ValueError("--run-id and --all are only valid with --cleanup")
+                result = gecmis_import.analyze(
+                    vault,
+                    state,
+                    args.source,
+                    source_type=args.source_type,
+                    start=args.start,
+                    end=args.end,
+                    exclude_keywords=args.exclude_keywords,
+                    roles=args.roles,
+                    mask_pii=args.mask_pii,
+                    all_dates=args.all_dates,
+                    stage=bool(args.stage),
+                )
         elif args.command in ("sync", "recover-views"):
             recover = getattr(args, "recover_views", False) or args.command == "recover-views"
             result = sync.sync(full=getattr(args, "full", False), recover_views=recover)

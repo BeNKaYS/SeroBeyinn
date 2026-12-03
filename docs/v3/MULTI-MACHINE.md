@@ -82,11 +82,13 @@ SeroBeyinn Guncelle.cmd
 .claude/skills/serobeyinn-doktor/
 .claude/skills/serobeyinn-guncelle/
 .claude/skills/serobeyinn-kontrol/
+.claude/skills/gecmis-import/
 .agents/hooks.json
 .agents/skills/serobeyinn/
 .agents/skills/serobeyinn-doktor/
 .agents/skills/serobeyinn-guncelle/
 .agents/skills/serobeyinn-kontrol/
+.agents/skills/gecmis-import/
 .codex/config.toml
 .codex/hooks.json
 .kiro/hooks/serobeyinn-v3.json
@@ -94,6 +96,7 @@ SeroBeyinn Guncelle.cmd
 .kiro/skills/serobeyinn-doktor/
 .kiro/skills/serobeyinn-guncelle/
 .kiro/skills/serobeyinn-kontrol/
+.kiro/skills/gecmis-import/
 .opencode/plugins/serobeyinn-v3.js
 .omp/hooks/pre/serobeyinn-v3.ts
 # companion-compact süreçler arası kilidi; kalıcıdır ama kullanıcı verisi değildir

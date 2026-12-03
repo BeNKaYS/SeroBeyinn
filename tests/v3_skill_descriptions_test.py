@@ -67,12 +67,11 @@ class SkillDescriptionTest(unittest.TestCase):
 
     def test_starter_boundaries_name_only_shipped_skills_or_say_they_may_be_absent(self):
         module = installer()
-        # V3 installs the starter skills plus the opt-in-by-name serobeyinn-kontrol audit (#589),
-        # whose bytes the installer carries itself and template/.agents mirrors for readers.
-        starters = set(module.STARTER_SKILLS) | {module.AUDIT_SKILL}
+        # V3 installs the starter skills plus the opt-in-by-name serobeyinn-kontrol audit (#589)
+        # and gecmis-import, whose bytes the installer carries itself and template/.agents mirrors.
+        starters = set(module.STARTER_SKILLS) | {module.AUDIT_SKILL, module.IMPORT_SKILL}
         self.assertEqual(starters, {p.parent.name for p in STARTER_ROOT.glob('*/SKILL.md')})
         others = sorted({p.parent.name for p in ROOT.glob('template/*/skills/*/SKILL.md')} - starters)
-        self.assertIn('gecmis-import', others)
         for name in sorted(starters):
             description = frontmatter(STARTER_ROOT / name / 'SKILL.md')['description']
             groups = [(m.start(), m.end()) for m in re.finditer(r'\([^()]*\)', description)]
@@ -80,7 +79,6 @@ class SkillDescriptionTest(unittest.TestCase):
                 for mention in mentions(description, other):
                     with self.subTest(skill=name, mentions=other):
                         group = next((description[a:b] for a, b in groups if a < mention.start() < b), '')
-                        # "(kasada varsa gecmis-import)": V3 never installs it, a V2 vault may keep it.
                         self.assertIn('varsa', group, description)
 
 

@@ -17,6 +17,7 @@ macOS · Windows · Linux &nbsp; | &nbsp; Python 3.11+ &nbsp; | &nbsp; [MIT lisa
 | Yeni oturumda kaldığın yerden devam etmek | Son işin sonucunu, açık konuları ve sonraki adımı kaynak notlara kaydetmek |
 | Daha önce verdiğin kararı bulmak | Notlarda aramak, kararın geçtiği dosyayı açmak |
 | Bir kaynağı kaybetmemek | Video, makale veya dosyayı **Yakala** ile gelen kutuna almak |
+| Eski ChatGPT, Claude veya Gemini geçmişini taşımak | Dışa aktarımını yerelde sır maskelemeyle tarayıp yalnız onayladığın bilgileri beyne aktarmak |
 | Claude'dan Codex'e geçmek | Aynı klasördeki not ve görevleri başka bir desteklenen istemciyle kullanmak |
 
 Kasanın ayrı bir kopyasını sakla: [Git bilmeden veya özel Git deposuyla yedekleme](docs/v3/BACKUP.md).
@@ -77,7 +78,7 @@ python3 scripts/install_v3.py --vault "/tam/yol/Beynim"
 py -3 scripts/install_v3.py --vault "C:\Notlar\Beynim"
 ```
 
-Kurucu motoru, istemci bağlantılarını ve dört başlangıç skill'ini vault'a yerleştirir. Paket klasörünü açık tutman gerekmez. Vault'u istemcinde aç, güven incelemesini tamamla ve yeni bir oturum başlat. [Ayrıntılı kurulum](SETUP-V3.md).
+Kurucu motoru, istemci bağlantılarını ve beş başlangıç skill'ini vault'a yerleştirir. Paket klasörünü açık tutman gerekmez. Vault'u istemcinde aç, güven incelemesini tamamla ve yeni bir oturum başlat. [Ayrıntılı kurulum](SETUP-V3.md).
 
 </details>
 
@@ -95,7 +96,7 @@ Ajanına sırayla şunları söyle. Bunlar örnek mesajlar; kendi bilgilerinle d
 Kaydı dosyada, geri çağırmayı yeni oturumda kontrol et. Böylece kendi istemcinde bağlantının çalıştığını da görürsün.
 
 <details>
-<summary><strong>Kurulan dört skill ne yapıyor?</strong></summary>
+<summary><strong>Kurulan beş skill ne yapıyor?</strong></summary>
 
 | Skill | Kullanım |
 | --- | --- |
@@ -103,6 +104,7 @@ Kaydı dosyada, geri çağırmayı yeni oturumda kontrol et. Böylece kendi iste
 | **serobeyinn-doktor** | Bağlantı, kayıt ve kurulum sorunlarını kontrol etme |
 | **serobeyinn-guncelle** | Güncelleme, sürüm kontrolü ve geri alma |
 | **serobeyinn-kontrol** | Hafızadaki bilginin hala doğru olup olmadığını denetleme; yalnız sen istediğinde çalışır, onayın olmadan yazmaz |
+| **gecmis-import** | Eski ChatGPT, Claude veya Gemini Takeout dışa aktarımını yerelde sır maskelemeyle tarayıp onayladığın kalıcı bilgileri kasaya taşıma |
 
 Ortak kaynak `.agents/skills` içindedir; Claude ve Kiro kendi proje kopyalarını kullanır. Mevcut kişisel skill'ler sessizce ezilmez.
 
@@ -144,6 +146,18 @@ python3 serobeyinn.py yakala kur
 | `Control + Option + B` | `Ctrl + Alt + B` | KDE Plasma'da `Ctrl + Alt + B`; diğer masaüstleri için [rehber](docs/v3/YAKALA.md) |
 
 Varsayılan **Enter** yalnız kartı kaydeder. İstersen Claude Code veya Codex ajan modunu ayrıca açıp **Ctrl+Enter** ile o kartı ajana gönderebilirsin. Word (.docx) belgeleri desteklenir; YouTube sesini yazıya çevirme gibi ek işler ayrı araçlar gerektirebilir. [Yakala rehberi](docs/v3/YAKALA.md).
+
+## Eski sohbet geçmişini aktar
+
+Daha önce **ChatGPT**, **Claude** veya **Gemini** kullandıysan dışa aktarımını (`.zip`, `conversations.json`, `MyActivity.json` veya açılmış klasör) SeroBeyinn'e taşıyabilirsin. Ajanına **“ChatGPT geçmişimi aktar”** demen yeterli (`gecmis-import` skill'i); terminalden doğrudan çalıştırmak istersen **vault klasöründe**:
+
+```sh
+python3 serobeyinn.py gecmis-import --source "/yol/disa-aktarim.zip" --preview
+python3 serobeyinn.py gecmis-import --source "/yol/disa-aktarim.zip" --stage --mask-pii
+python3 serobeyinn.py gecmis-import --cleanup --all
+```
+
+Ham sohbet geçmişi hiçbir zaman kasaya, `daily/` altına veya Git deposuna kopyalanmaz. Komut dosyayı yerelde okur, bilinen API anahtarı ve şifre biçimlerini SeroBeyinn sır süzgeciyle `[REDACTED]` olarak maskeler (isteğe bağlı `--mask-pii` e-posta ve telefonları da gizler), kasa dışındaki geçici state alanına böler ve yalnız onayladığın kalıcı bilgileri normal notlarına yazar; iş bitince `--cleanup` geçici parçaları siler. Tarih (`--start`, `--end`) ve anahtar kelime (`--exclude-keyword`) filtreleri desteklenir.
 
 ## Beynine tarayıcıdan bak
 
@@ -202,7 +216,7 @@ Temel yerel kontroller model çağırmaz. Ajana yaptırdığın işler ve eklene
 
 Arama yerel kelime eşleştirmesine dayanır; her soruda doğru hatırlama garantisi yoktur. Önemli kararları nota yazdır, gerektiğinde kaynağını açtır. İş sonucu kaydı da ajanın yazdığı bir iddiadır; bağımsız doğrulama yerine geçmez.
 
-Eski sohbet geçmişinin tamamı otomatik alınmaz. İsteğe bağlı sohbet izi ve geçmişten özet çıkarma için [chat-trace rehberi](docs/v3/CHAT-TRACE.md), son işlerin özeti için [komut rehberi](docs/v3/QUICKSTART.md) var.
+Eski sohbet geçmişinin tamamı otomatik alınmaz. ChatGPT, Claude veya Gemini dışa aktarımından seçerek aktarmak için `gecmis-import` skill'i (`python3 serobeyinn.py gecmis-import`), isteğe bağlı sohbet izi ve geçmişten özet çıkarma için [chat-trace rehberi](docs/v3/CHAT-TRACE.md), son işlerin özeti için [komut rehberi](docs/v3/QUICKSTART.md) var.
 
 </details>
 

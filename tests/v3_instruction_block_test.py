@@ -33,7 +33,7 @@ CLAUDE = '# Claude kuralları\nBu dosya kendi talimatlarını taşır.\n'
 IMPORT = b'@AGENTS.md\n'
 STARTER_TEXTS = ('template/.agents/skills/serobeyinn/SKILL.md', 'template/.agents/skills/serobeyinn-doktor/SKILL.md',
                  'template/.agents/skills/serobeyinn-guncelle/SKILL.md', 'template/.agents/skills/serobeyinn-kontrol/SKILL.md',
-                 'template/CLAUDE.md')
+                 'template/.agents/skills/gecmis-import/SKILL.md', 'template/CLAUDE.md')
 
 
 def hard_wrapped_lines(text):

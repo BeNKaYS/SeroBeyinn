@@ -19,3 +19,6 @@ dist/
 /graft/
 # SeroGIT: hariç tutulanlar
 /tests/v3_secret_filter_test.py
+# SeroGIT: hariç tutulanlar
+/tests/v3_gecmis_import_test.py
+/tests/v3_secret_filter_test.py
